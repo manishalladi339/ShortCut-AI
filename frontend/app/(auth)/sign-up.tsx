@@ -14,12 +14,14 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { Button } from "@/src/components/ui/Button";
 import { Input } from "@/src/components/ui/Input";
+import { useLocale } from "@/src/store/locale";
 import { useAuth } from "@/src/store/auth";
 import { colors, spacing, typography } from "@/src/theme";
 
 export default function SignUp() {
   const router = useRouter();
   const { signup } = useAuth();
+  const { t } = useLocale();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -30,11 +32,11 @@ export default function SignUp() {
   async function submit() {
     setErr(null);
     if (password.length < 8) {
-      setErr("Password must be at least 8 characters");
+      setErr(t("passLength"));
       return;
     }
     if (!accepted) {
-      setErr("Please accept the Terms of Service and Privacy Policy");
+      setErr(t("consent"));
       return;
     }
     setBusy(true);
@@ -42,7 +44,7 @@ export default function SignUp() {
       await signup(email.trim().toLowerCase(), password, name.trim(), accepted);
       router.replace("/(tabs)/dashboard");
     } catch (e: any) {
-      setErr(e?.message ?? "Sign up failed");
+      setErr(t("retry"));
     } finally {
       setBusy(false);
     }
@@ -57,26 +59,26 @@ export default function SignUp() {
       >
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           <Pressable onPress={() => router.back()} style={styles.back} testID="signup-back">
-            <Text style={[typography.body, { color: colors.textMedium }]}>← Back</Text>
+            <Text style={[typography.body, { color: colors.textMedium }]}>{t("back")}</Text>
           </Pressable>
           <Text style={[typography.h2, { color: colors.textHigh }]} testID="signup-title">
-            Create your studio
+            {t("createAccount")}
           </Text>
           <Text style={[typography.body, { color: colors.textMedium, marginBottom: spacing.xxl }]}>
-            Free tier · 3 projects per month.
+            {t("beta")}
           </Text>
           <View style={{ gap: spacing.lg }}>
             <Input
-              label="Name"
+              label={t("name")}
               value={name}
               onChangeText={setName}
               autoCapitalize="words"
               autoComplete="name"
               testID="auth-name-input"
-              placeholder="Your name"
+              placeholder={t("name")}
             />
             <Input
-              label="Email"
+              label={t("email")}
               value={email}
               onChangeText={setEmail}
               autoCapitalize="none"
@@ -86,13 +88,13 @@ export default function SignUp() {
               placeholder="you@example.com"
             />
             <Input
-              label="Password"
+              label={t("password")}
               value={password}
               onChangeText={setPassword}
               secureTextEntry
               autoComplete="new-password"
               testID="auth-password-input"
-              placeholder="At least 8 characters"
+              placeholder={t("passLength")}
             />
 
             <View style={styles.consentRow}>
@@ -102,19 +104,19 @@ export default function SignUp() {
                 testID="signup-terms-switch"
               />
               <Text style={[typography.caption, { color: colors.textMedium, flex: 1 }]}>
-                I agree to the{" "}
+                {t("consent")}{" "}
                 <Text
                   style={styles.link}
                   onPress={() => router.push("/legal/terms" as any)}
                 >
-                  Terms of Service
+                  {t("terms")}
                 </Text>{" "}
                 and{" "}
                 <Text
                   style={styles.link}
                   onPress={() => router.push("/legal/privacy" as any)}
                 >
-                  Privacy Policy
+                  {t("privacy")}
                 </Text>
                 .
               </Text>
@@ -126,7 +128,7 @@ export default function SignUp() {
               </Text>
             ) : null}
             <Button
-              label="Create account"
+              label={t("createAccount")}
               onPress={submit}
               loading={busy}
               testID="auth-signup-submit-button"
@@ -137,7 +139,7 @@ export default function SignUp() {
               style={{ alignSelf: "center", marginTop: spacing.md }}
             >
               <Text style={[typography.body, { color: colors.textMedium }]}>
-                Already have an account? <Text style={{ color: colors.primary }}>Sign in</Text>
+                {t("haveAccount")} <Text style={{ color: colors.primary }}>{t("signIn")}</Text>
               </Text>
             </Pressable>
           </View>

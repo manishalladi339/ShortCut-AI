@@ -3,12 +3,15 @@ import { BlurView } from "expo-blur";
 import { Redirect, Tabs } from "expo-router";
 import { Platform, StyleSheet, View } from "react-native";
 
+import { useLocale } from "@/src/store/locale";
 import { useAuth } from "@/src/store/auth";
 import { colors } from "@/src/theme";
 
 export default function TabsLayout() {
   const { user, loading } = useAuth();
-  if (loading) return null;
+  const { locale, loading: localeLoading, t } = useLocale();
+  if (loading || localeLoading) return null;
+  if (!locale) return <Redirect href="/language" />;
   if (!user) return <Redirect href="/(auth)/welcome" />;
 
   return (
@@ -41,7 +44,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="dashboard"
         options={{
-          title: "Home",
+          title: t("home"),
           tabBarIcon: ({ color, size }) => <Ionicons name="home" color={color} size={size ?? 22} />,
           tabBarButtonTestID: "tab-dashboard",
         }}
@@ -49,7 +52,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="studio"
         options={{
-          title: "Studio",
+          title: t("myVideos"),
           tabBarIcon: ({ color, size }) => <Ionicons name="film" color={color} size={size ?? 22} />,
           tabBarButtonTestID: "tab-studio",
         }}
@@ -58,6 +61,7 @@ export default function TabsLayout() {
         name="hub"
         options={{
           title: "Hub",
+            href: null,
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="albums" color={color} size={size ?? 22} />
           ),
@@ -67,7 +71,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="profile"
         options={{
-          title: "Profile",
+          title: t("profile"),
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="person-circle" color={color} size={size ?? 22} />
           ),
