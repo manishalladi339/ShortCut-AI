@@ -31,6 +31,9 @@ services:
       WORKER_POLL_INTERVAL_SEC: "1.0"
       TRANSCRIPTION_PROVIDER: openai
       TRANSCRIPTION_MODEL: whisper-1
+      EDIT_INTENT_MODEL: ${EDIT_INTENT_MODEL:-}
+      NARRATIVE_PROVIDER: ${NARRATIVE_PROVIDER:-deterministic}
+      NARRATIVE_MODEL: ${NARRATIVE_MODEL:-gpt-5-mini}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_API_BASE: ${OPENAI_API_BASE:-https://api.openai.com/v1}
     ports:

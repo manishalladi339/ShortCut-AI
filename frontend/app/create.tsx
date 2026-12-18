@@ -126,7 +126,7 @@ export default function CreateVideo() {
   async function prepareChange(){
     if(!id||!change.trim()||busy)return;
     setError("");setPhase("plan");setProposal(null);
-    try{setProposal(await constrainedEditsApi.create(id,{instruction:change.trim()}));}catch(e){setError(message(e));}finally{setPhase(null);}
+    try{setProposal(await constrainedEditsApi.create(id,{instruction:change.trim(),locale:locale??undefined}));}catch(e){setError(message(e));}finally{setPhase(null);}
   }
   async function applyChange(){
     if(!id||!proposal||busy)return;
@@ -173,7 +173,7 @@ export default function CreateVideo() {
         <Text style={[typography.h3,{color:colors.textHigh}]}>{t("change")}</Text>
         <TextInput value={change} onChangeText={setChange} editable={!busy} placeholder={t("change")} placeholderTextColor={colors.textLow} style={{backgroundColor:colors.surface1,color:colors.textHigh,padding:16,borderRadius:12,fontSize:17}}/>
         <Button label={t("proposal")} variant="secondary" disabled={busy||!change.trim()} onPress={prepareChange}/>
-        {proposal&&<View style={{gap:10,padding:14,backgroundColor:colors.surface1,borderRadius:12}}><Text style={{color:colors.textHigh}}>{proposal.summary}</Text><Button label={t("apply")} disabled={busy||!proposal.operations.length} onPress={applyChange}/></View>}
+        {proposal&&<View style={{gap:10,padding:14,backgroundColor:colors.surface1,borderRadius:12}}>{proposal.localized_interpretation&&<Text style={{color:colors.textHigh,fontSize:16}}>{proposal.localized_interpretation}</Text>}<Text style={{color:colors.textMedium}}>{proposal.summary}</Text><Button label={t("apply")} disabled={busy||!proposal.operations.length} onPress={applyChange}/></View>}
         {undoVersion!==null&&<Button label={t("undo")} variant="secondary" disabled={busy} onPress={undo}/>}
       </>}
       {id&&<Button label={t("advanced")} variant="secondary" disabled={busy} onPress={()=>router.push(("/projects/"+id) as never)}/>}

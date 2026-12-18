@@ -28,6 +28,8 @@ export interface ConstrainedEditProposal {
   project_state_version: number;
   status: "proposed" | "applied" | "rejected";
   instruction: string;
+  normalized_instruction?: string | null;
+  localized_interpretation?: string | null;
   interpreted_intents: string[];
   scope_start_sec: number;
   scope_end_sec: number;
@@ -43,6 +45,7 @@ export interface ConstrainedEditProposal {
 
 export interface CreateConstrainedEditPayload {
   instruction: string;
+  locale?: "en" | "hi" | "te" | "ta" | "kn" | "ml";
   scope_start_sec?: number;
   scope_end_sec?: number;
 }

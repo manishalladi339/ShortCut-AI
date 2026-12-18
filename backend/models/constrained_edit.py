@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, model_validator
 
 class CreateConstrainedEditRequest(BaseModel):
     instruction: str = Field(min_length=2, max_length=1200)
+    locale: Literal["en", "hi", "te", "ta", "kn", "ml"] | None = None
     scope_start_sec: float | None = Field(default=None, ge=0, le=7200)
     scope_end_sec: float | None = Field(default=None, gt=0, le=7200)
 
@@ -49,6 +50,8 @@ class ConstrainedEditProposalOut(BaseModel):
     project_state_version: int = Field(ge=1)
     status: Literal["proposed", "applied", "rejected"]
     instruction: str
+    normalized_instruction: str | None = None
+    localized_interpretation: str | None = None
     interpreted_intents: list[str] = Field(default_factory=list)
     scope_start_sec: float = Field(ge=0)
     scope_end_sec: float = Field(gt=0)
