@@ -110,8 +110,8 @@ export default function SignUp() {
                   onPress={() => router.push("/legal/terms" as any)}
                 >
                   {t("terms")}
-                </Text>{" "}
-                and{" "}
+                </Text>{" · "}
+                
                 <Text
                   style={styles.link}
                   onPress={() => router.push("/legal/privacy" as any)}

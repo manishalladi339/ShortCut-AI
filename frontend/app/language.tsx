@@ -15,13 +15,13 @@ export default function Language() {
     <ScrollView contentContainerStyle={{ padding: spacing.screenPadding, gap: 12 }}>
       <Text style={[typography.h1, { color: colors.textHigh }]}>ShortCut AI</Text>
       <Text style={[typography.body, { color: colors.textMedium }]}>Choose your language · अपनी भाषा चुनें · మీ భాష ఎంచుకోండి</Text>
-      {locales.map(([id, name]) => <Pressable key={id} accessibilityRole="radio" accessibilityState={{ checked: chosen === id }} onPress={() => setChosen(id)} style={{ padding: 18, borderRadius: 16, borderWidth: 1, borderColor: chosen === id ? colors.aiAccent : colors.border, backgroundColor: colors.surface1 }}>
+      {locales.map(([id, name]) => <Pressable key={id} testID={"language-"+id} accessibilityRole="radio" accessibilityState={{ checked: chosen === id }} onPress={() => setChosen(id)} style={{ padding: 18, borderRadius: 16, borderWidth: 1, borderColor: chosen === id ? colors.aiAccent : colors.border, backgroundColor: colors.surface1 }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
           <Text style={[typography.h3, { color: colors.textHigh }]}>{name}</Text>
           <Text style={{ color: colors.aiAccent }}>{chosen === id ? "✓" : "○"}</Text>
         </View>
       </Pressable>)}
-      <Button label={["Continue","आगे बढ़ें","కొనసాగించండి","தொடரலாம்","ಮುಂದೆ ಹೋಗಿ","തുടരാം"][locales.findIndex(([id]) => id === chosen)]} loading={busy} onPress={async () => { setBusy(true); await setLocale(chosen); router.replace("/"); }} />
+      <Button testID="language-continue" label={["Continue","आगे बढ़ें","కొనసాగించండి","தொடரலாம்","ಮುಂದೆ ಹೋಗಿ","തുടരാം"][locales.findIndex(([id]) => id === chosen)]} loading={busy} onPress={async () => { setBusy(true); await setLocale(chosen); router.replace("/"); }} />
     </ScrollView>
   </SafeAreaView>;
 }

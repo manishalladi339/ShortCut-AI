@@ -18,7 +18,7 @@ docker compose ps
 Invoke-RestMethod http://localhost:8001/api/v1/health
 Invoke-RestMethod http://localhost:8001/api/v1/ready
 cd frontend
-Copy-Item .env.example .env -ErrorAction Stop
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 # Set EXPO_PUBLIC_BACKEND_URL=http://192.168.1.100:8001 in frontend/.env (same IP).
 yarn install --frozen-lockfile
 yarn typecheck

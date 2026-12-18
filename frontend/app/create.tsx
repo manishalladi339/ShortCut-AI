@@ -27,7 +27,7 @@ async function waitJob(id:string) {
   throw new Error("Job still running; reopen this project to check its status.");
 }
 export default function CreateVideo() {
-  const router=useRouter(); const params=useLocalSearchParams<{id?:string}>(); const { user,loading:authLoading }=useAuth(); const { locale,t }=useLocale();
+  const router=useRouter(); const params=useLocalSearchParams<{id?:string}>(); const { user,loading:authLoading }=useAuth(); const { locale,t,loading:localeLoading }=useLocale();
   const [id,setId]=useState<string|undefined>(params.id);
   const [picked,setPicked]=useState<Picked[]>([]); const [assets,setAssets]=useState<Asset[]>([]);
   const [idea,setIdea]=useState(""); const [change,setChange]=useState("");
@@ -43,7 +43,8 @@ export default function CreateVideo() {
   },[params.id,user]);
   async function choose() {
     try {
-      const r=await ImagePicker.launchImageLibraryAsync({mediaTypes:["images","videos"],allowsMultipleSelection:true,selectionLimit:12,quality:1});
+      setError("");
+      const r=await ImagePicker.launchImageLibraryAsync({mediaTypes:["images","videos"],allowsMultipleSelection:true,orderedSelection:true,selectionLimit:12,quality:1});
       if(r.canceled)return;
       setPicked(old=>[...old,...r.assets.map(a=>({uri:a.uri,name:a.fileName??a.uri.split("/").pop()??"media",mime:a.mimeType??(a.type==="video"?"video/mp4":"image/jpeg"),size:a.fileSize??0,kind:a.type==="video"?"video" as const:"image" as const}))].slice(0,12));
     }catch(e){setError(message(e));}
@@ -59,7 +60,7 @@ export default function CreateVideo() {
     const queued=await exportsApi.create(projectId,{sequence_id:s.active_sequence_id,preset:"vertical_1080p"});
     await waitJob(queued.job_id);
     const done=await exportsApi.get(projectId,queued.id);
-    if(!done.download_url)throw new Error("Video completed without a download URL.");
+    if(done.status!=="completed"||!done.download_url)throw new Error("Video completed without a download URL.");
     setResult(done);
   }
   async function create(mode:"ai"|"basic"|"render"){
@@ -87,6 +88,7 @@ export default function CreateVideo() {
       setAssets(list);
       const videos=list.filter(a=>a.kind==="video"&&a.processing_status==="ready").sort((a,b)=>a.created_at.localeCompare(b.created_at));
       if(!videos.length)throw new Error(t("needVideo"));
+      if(list.some(a=>a.processing_status!=="ready"&&(a.kind==="video"||a.kind==="image")))throw new Error("One or more media files could not be processed. Open advanced tools to remove failed files and retry.");
       let s=await projectStateApi.get(projectId);
       if(activeVideo(s)?.clips.length){await render(projectId,s);return;}
       if(mode==="render")throw new Error("No edit yet.");
@@ -136,7 +138,7 @@ export default function CreateVideo() {
     setError("");setPhase("plan");
     try{const s=await api<ProjectState>("/projects/"+id+"/versions/"+undoVersion+"/restore",{method:"POST",body:{expected_version:state.version}});setUndoVersion(null);await render(id,s);}catch(e){setError(message(e));}finally{setPhase(null);}
   }
-  if(authLoading)return <ActivityIndicator/>;
+  if(authLoading||localeLoading)return <ActivityIndicator/>;
   if(!user)return <Redirect href="/"/>;
   if(!locale)return <Redirect href="/language"/>;
   const hasEdit=Boolean(state&&activeVideo(state)?.clips.length);
@@ -147,14 +149,14 @@ export default function CreateVideo() {
       <Text style={[typography.h1,{color:colors.textHigh}]}>{url?t("ready"):t("newVideo")}</Text>
       {loading?<ActivityIndicator/>:null}
       {!hasEdit&&<>
-        <Button label={t("add")} variant="secondary" disabled={busy} onPress={choose}/>
+        <Button testID="create-media-picker" label={t("add")} variant="secondary" disabled={busy} onPress={choose}/>
         <Button label={t("files")} variant="secondary" disabled={busy} onPress={chooseFiles}/>
         {picked.map((p,i)=><View key={p.uri+i} style={{flexDirection:"row",gap:12,alignItems:"center"}}><Text style={{flex:1,color:colors.textHigh}} numberOfLines={1}>{i+1}. {p.name}</Text><Pressable disabled={busy} onPress={()=>setPicked(old=>old.filter((_,index)=>index!==i))}><Text style={{color:colors.aiAccent}}>{t("remove")}</Text></Pressable></View>)}
         {assets.map(a=><Text key={a.id} style={{color:colors.textMedium}}>✓ {a.filename}</Text>)}
         <Text style={[typography.bodyMed,{color:colors.textHigh}]}>{t("idea")}</Text>
-        <TextInput value={idea} onChangeText={setIdea} editable={!busy} multiline maxLength={1800} placeholder={t("placeholder")} placeholderTextColor={colors.textLow} style={{color:colors.textHigh,backgroundColor:colors.surface1,padding:16,borderRadius:14,minHeight:100,fontSize:17,textAlignVertical:"top"}}/>
-        <Button label={t("automatic")} disabled={busy} onPress={()=>create("ai")}/>
-        <Button label={t("basic")} variant="secondary" disabled={busy} onPress={()=>create("basic")}/>
+        <TextInput testID="create-idea" value={idea} onChangeText={setIdea} editable={!busy} multiline maxLength={1800} placeholder={t("placeholder")} placeholderTextColor={colors.textLow} style={{color:colors.textHigh,backgroundColor:colors.surface1,padding:16,borderRadius:14,minHeight:100,fontSize:17,textAlignVertical:"top"}}/>
+        <Button testID="create-ai-button" label={t("automatic")} disabled={busy} onPress={()=>create("ai")}/>
+        <Button testID="create-basic-button" label={t("basic")} variant="secondary" disabled={busy} onPress={()=>create("basic")}/>
         <Text style={{color:colors.textMedium}}>{t("basicHelp")}</Text>
       </>}
       {phase&&<View style={{gap:10,alignItems:"center",padding:18}}><ActivityIndicator color={colors.aiAccent}/><Text style={{color:colors.textHigh}}>{t(phase)}</Text></View>}
