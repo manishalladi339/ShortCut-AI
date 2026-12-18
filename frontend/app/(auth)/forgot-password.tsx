@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { useLocale } from "@/src/store/locale";
 import { authApi } from "@/src/api/auth";
 import { Button } from "@/src/components/ui/Button";
 import { Input } from "@/src/components/ui/Input";
@@ -10,6 +11,7 @@ import { colors, spacing, typography } from "@/src/theme";
 
 export default function ForgotPassword() {
   const router = useRouter();
+  const { t } = useLocale();
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
@@ -30,21 +32,21 @@ export default function ForgotPassword() {
     <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
       <ScrollView contentContainerStyle={styles.scroll}>
         <Pressable onPress={() => router.back()} style={styles.back} testID="forgot-back">
-          <Text style={[typography.body, { color: colors.textMedium }]}>← Back</Text>
+          <Text style={[typography.body, { color: colors.textMedium }]}>{t("back")}</Text>
         </Pressable>
         <Text style={[typography.h2, { color: colors.textHigh }]} testID="forgot-title">
-          Reset password
+          {t("reset")}
         </Text>
         <Text style={[typography.body, { color: colors.textMedium, marginBottom: spacing.xxl }]}>
-          We&apos;ll send you a link if this email is registered.
+          {t("resetHint")}
         </Text>
         {sent ? (
           <View>
             <Text style={[typography.body, { color: colors.success }]} testID="forgot-success">
-              Check your inbox. If we have your email, the reset link is on its way.
+              {t("resetSent")}
             </Text>
             <Button
-              label="Back to sign in"
+              label={t("signIn")}
               variant="secondary"
               onPress={() => router.replace("/(auth)/sign-in")}
               style={{ marginTop: spacing.xl }}
@@ -54,7 +56,7 @@ export default function ForgotPassword() {
         ) : (
           <View style={{ gap: spacing.lg }}>
             <Input
-              label="Email"
+              label={t("email")}
               value={email}
               onChangeText={setEmail}
               keyboardType="email-address"
@@ -63,7 +65,7 @@ export default function ForgotPassword() {
               testID="forgot-email-input"
               placeholder="you@example.com"
             />
-            <Button label="Send reset link" onPress={submit} loading={busy} testID="forgot-submit-button" />
+            <Button label={t("sendReset")} onPress={submit} loading={busy} testID="forgot-submit-button" />
           </View>
         )}
       </ScrollView>

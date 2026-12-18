@@ -7,7 +7,8 @@ async function chooseEnglish(page: import("@playwright/test").Page) {
   await page.getByTestId("language-continue").click();
   await expect(page.getByTestId("welcome-title")).toBeVisible();
 }
-test("email user chooses language and enters simplified creator", async ({ page }) => {
+test("email user chooses language and creates a real no-credit video", async ({ page }) => {
+  test.setTimeout(180_000);
   const email = `e2e-${Date.now()}@shortcut.ai`;
   await chooseEnglish(page);
   await page.getByTestId("welcome-signup-button").click();
@@ -23,6 +24,19 @@ test("email user chooses language and enters simplified creator", async ({ page 
   await expect(page.getByTestId("create-media-picker")).toBeVisible();
   await expect(page.getByTestId("create-idea")).toBeVisible();
   await expect(page.getByTestId("create-basic-button")).toBeVisible();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByTestId("create-file-picker").click();
+  await (await chooser).setFiles(["e2e-fixtures/blue.mp4","e2e-fixtures/red.mp4"]);
+  await expect(page.getByText("1. blue.mp4")).toBeVisible();
+  await expect(page.getByText("2. red.mp4")).toBeVisible();
+  await page.getByTestId("create-basic-button").click();
+  const video = page.getByTestId("rendered-video");
+  await expect(video).toBeVisible({timeout:150_000});
+  const url = await video.getAttribute("src");
+  expect(url).toBeTruthy();
+  const output = await page.request.get(url!);
+  expect(output.ok()).toBeTruthy();
+  expect((await output.body()).byteLength).toBeGreaterThan(1000);
 });
 test("language selection persists before account creation", async ({ page }) => {
   await page.goto("/");

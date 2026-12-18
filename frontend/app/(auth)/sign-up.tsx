@@ -36,7 +36,7 @@ export default function SignUp() {
       return;
     }
     if (!accepted) {
-      setErr(t("consent"));
+      setErr(t("acceptRequired"));
       return;
     }
     setBusy(true);

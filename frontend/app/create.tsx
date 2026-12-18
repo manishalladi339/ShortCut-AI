@@ -68,8 +68,8 @@ export default function CreateVideo() {
     if(busy||inFlight.current)return;
     inFlight.current=true;
     setError("");setProposal(null);setPhase("upload");
+    let projectId=id;
     try {
-      let projectId=id;
       if(!projectId){
         if(!picked.some(x=>x.kind==="video"))throw new Error(t("needVideo"));
         const p=await projectsApi.create({title:t("draft")+" "+new Date().toLocaleDateString(),content_type:"vlog",creation_mode:"create_for_me",prompt:idea.trim()||undefined});
@@ -121,7 +121,7 @@ export default function CreateVideo() {
         setState(s);
       }
       await render(projectId,s);
-    } catch(e){setError(message(e)); if(id)void assetsApi.list({project_id:id,limit:100}).then(r=>setAssets(r.items)).catch(()=>{});} finally{inFlight.current=false;setPhase(null);}
+    } catch(e){setError(message(e)); if(projectId)void assetsApi.list({project_id:projectId,limit:100}).then(r=>setAssets(r.items)).catch(()=>{});} finally{inFlight.current=false;setPhase(null);}
   }
   async function prepareChange(){
     if(!id||!change.trim()||busy)return;
