@@ -20,6 +20,20 @@ def _escape_ass_text(text: str) -> str:
     return safe.strip()
 
 
+def _caption_font(text: str) -> str:
+    """Select a known Noto font for Indic scripts; fontconfig supplies fallback glyphs."""
+    ranges = (
+        (0x0900, 0x097F, "Noto Sans Devanagari"),
+        (0x0B80, 0x0BFF, "Noto Sans Tamil"),
+        (0x0C00, 0x0C7F, "Noto Sans Telugu"),
+        (0x0C80, 0x0CFF, "Noto Sans Kannada"),
+        (0x0D00, 0x0D7F, "Noto Sans Malayalam"),
+    )
+    counts = [(sum(start <= ord(ch) <= end for ch in text), font) for start, end, font in ranges]
+    count, font = max(counts)
+    return font if count else "Arial"
+
+
 def _base_font_size(height: int) -> int:
     return max(24, min(96, round(height * 0.036)))
 
@@ -159,6 +173,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             height=plan.height,
             cue_duration_ms=max(1, round(duration_sec * 1000)),
         )
+        font = _caption_font(cue.text)
+        override = override[:-1] + f"\\fn{font}" + "}"
         text = _escape_ass_text(cue.text)
         lines.append(
             "Dialogue: 0,"

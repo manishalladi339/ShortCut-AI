@@ -19,6 +19,7 @@ from models.project_state import (
     ProjectStateDocument,
     ProjectStateOut,
     ProjectStateReplace,
+    QuickCutRequest,
     ProjectVersionSummary,
     RestoreVersionRequest,
     Sequence,
@@ -519,6 +520,69 @@ async def apply_edit_operation(
         }
     )
     await _save_snapshot(candidate, operation=body.operation)
+    return ProjectStateOut(**candidate)
+
+
+@router.post("/{project_id}/quick-cut", response_model=ProjectStateOut)
+async def quick_cut(
+    project_id: str,
+    body: QuickCutRequest,
+    user: dict = Depends(get_current_user),
+) -> ProjectStateOut:
+    """Create a bounded, non-AI first draft atomically; never overwrite existing edits."""
+    db = get_db()
+    current = await _get_or_create_state(project_id, user["id"])
+    if current["version"] != body.expected_version:
+        raise _conflict(current["version"])
+    sequence = _find_sequence(current, current["active_sequence_id"])
+    if sequence.get("captions") or any(t["clips"] for t in sequence["tracks"]):
+        raise _error("edit.quick_cut_not_empty", "Quick cut requires an empty timeline", 409)
+    track = next((t for t in sequence["tracks"] if t["kind"] == "video"), None)
+    if track is None:
+        raise _error("edit.track_not_found", "No video track")
+    _require_unlocked(track)
+    if len(set(body.asset_ids)) != len(body.asset_ids):
+        raise _error("edit.duplicate_assets", "Duplicate video selection")
+    rows = await db.assets.find({
+        "id": {"$in": body.asset_ids}, "project_id": project_id,
+        "user_id": user["id"], "kind": "video", "processing_status": "ready",
+        "upload_status": "uploaded",
+    }, {"_id": 0}).to_list(len(body.asset_ids))
+    by_id = {row["id"]: row for row in rows}
+    if len(by_id) != len(body.asset_ids):
+        raise _error("edit.asset_not_ready", "One or more selected videos are unavailable", 409)
+    candidate = copy.deepcopy(current)
+    target = _find_track(_find_sequence(candidate, sequence["id"]), track["id"])
+    ticks_per_second = sequence["timebase"]["numerator"] / sequence["timebase"]["denominator"]
+    budget = int(45 * ticks_per_second)
+    each = max(1, budget // len(body.asset_ids))
+    cursor = 0
+    for asset_id in body.asset_ids:
+        duration = min(each, int(float(by_id[asset_id].get("duration_sec") or 0) * ticks_per_second))
+        if duration < 1:
+            raise _error("edit.invalid_duration", "A selected video has no usable duration")
+        target["clips"].append(Clip(
+            id=str(uuid.uuid4()), asset_id=asset_id, timeline_start=cursor,
+            duration=duration, source_start=0, source_duration=duration,
+            metadata={"local_quick_cut": True},
+        ).model_dump(mode="json"))
+        cursor += duration
+    now = utc_now()
+    candidate["version"] = current["version"] + 1
+    candidate["updated_at"] = now
+    candidate = ProjectStateDocument(**candidate).model_dump()
+    result = await db.project_states.replace_one({
+        "project_id": project_id, "user_id": user["id"], "version": body.expected_version,
+    }, candidate)
+    if result.modified_count != 1:
+        latest = await db.project_states.find_one({"project_id": project_id, "user_id": user["id"]}, {"version": 1})
+        raise _conflict((latest or current)["version"])
+    await db.edit_operations.insert_one({
+        "id": str(uuid.uuid4()), "project_id": project_id, "user_id": user["id"],
+        "from_version": body.expected_version, "to_version": candidate["version"],
+        "operation": "quick_cut", "payload": {"asset_ids": body.asset_ids}, "created_at": now,
+    })
+    await _save_snapshot(candidate, operation="quick_cut")
     return ProjectStateOut(**candidate)
 
 

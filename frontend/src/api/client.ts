@@ -72,7 +72,7 @@ export async function api<T>(
   const text = await r.text();
   const data = text ? JSON.parse(text) : {};
   if (!r.ok) {
-    const err: ApiError = data?.error ?? { code: "http_error", message: r.statusText };
+    const err: ApiError = data?.error ?? data?.detail?.error ?? { code: "http_error", message: typeof data?.detail === "string" ? data.detail : r.statusText || `HTTP ${r.status}` };
     throw err;
   }
   return data as T;

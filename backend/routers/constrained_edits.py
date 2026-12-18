@@ -6,6 +6,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from core.config import settings
 from core.deps import get_current_user
 from core.security import utc_now
 from db.mongo import get_db
@@ -21,6 +22,8 @@ from services.constrained_editing import (
     build_constrained_proposal,
 )
 from services.creator_memory import refresh_creator_memory
+from services.edit_intent_language import interpret_edit
+from services.rate_limit import enforce_rate_limit
 from services.semantic_broll_editing import build_semantic_broll_replacements
 from services.qa_fix_planning import build_qa_fix_proposal
 
@@ -44,12 +47,23 @@ async def create_constrained_edit(
     user: dict = Depends(get_current_user),
 ) -> ConstrainedEditProposalOut:
     state = await _get_or_create_state(project_id, user["id"])
+    instruction = body.instruction
+    localized_interpretation = None
     try:
+        # Only the new conversational client opts into the paid adapter. Legacy callers retain their existing deterministic behavior.
+        if body.locale and (body.locale != "en" or not body.instruction.isascii()) and settings.OPENAI_API_KEY:
+            if not settings.AI_FEATURES_ENABLED:
+                raise _error("ai.disabled", "AI editing is temporarily unavailable", 503)
+            await enforce_rate_limit(
+                scope="ai.locale_edit", key=user["id"], limit=settings.AI_PLAN_RATE_LIMIT,
+                window_seconds=settings.EXPENSIVE_ACTION_RATE_WINDOW_SEC,
+            )
+            instruction, localized_interpretation = await interpret_edit(body.instruction, body.locale)
         additional_intents, additional_operations = await build_semantic_broll_replacements(
             project_id=project_id,
             user_id=user["id"],
             state=state,
-            instruction=body.instruction,
+            instruction=instruction,
             scope_start_sec=body.scope_start_sec,
             scope_end_sec=body.scope_end_sec,
         )
@@ -57,7 +71,7 @@ async def create_constrained_edit(
             project_id=project_id,
             user_id=user["id"],
             state=state,
-            instruction=body.instruction,
+            instruction=instruction,
             scope_start_sec=body.scope_start_sec,
             scope_end_sec=body.scope_end_sec,
             additional_intents=additional_intents,
@@ -70,6 +84,9 @@ async def create_constrained_edit(
     proposal = {
         "id": str(uuid.uuid4()),
         **proposal,
+        "instruction": body.instruction,
+        "normalized_instruction": instruction if localized_interpretation else None,
+        "localized_interpretation": localized_interpretation,
         "created_at": now,
         "updated_at": now,
         "applied_project_state_version": None,

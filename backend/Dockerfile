@@ -5,7 +5,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PORT=8001
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg curl \
+    && apt-get install -y --no-install-recommends ffmpeg curl fonts-noto-core fontconfig \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 shortcut \
     && mkdir -p /data/storage \

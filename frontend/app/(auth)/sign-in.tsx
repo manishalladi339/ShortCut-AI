@@ -15,6 +15,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { Button } from "@/src/components/ui/Button";
 import { Input } from "@/src/components/ui/Input";
+import { useLocale } from "@/src/store/locale";
 import { useAuth } from "@/src/store/auth";
 import { colors, spacing, typography } from "@/src/theme";
 
@@ -42,6 +43,7 @@ function GoogleButton({
   onToken: (token: string) => Promise<void>;
   onError: (message: string) => void;
 }) {
+  const { t } = useLocale();
   const [request, response, promptAsync] = Google.useIdTokenAuthRequest({
     webClientId: GOOGLE_IDS.webClientId,
     iosClientId: GOOGLE_IDS.iosClientId,
@@ -68,7 +70,7 @@ function GoogleButton({
 
   return (
     <Button
-      label="Continue with Google"
+      label={t("google")}
       variant="secondary"
       disabled={!request || busy}
       onPress={() => promptAsync()}
@@ -80,6 +82,7 @@ function GoogleButton({
 export default function SignIn() {
   const router = useRouter();
   const { signin, google } = useAuth();
+  const { t } = useLocale();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -92,7 +95,7 @@ export default function SignIn() {
       await signin(email.trim().toLowerCase(), password);
       router.replace("/(tabs)/dashboard");
     } catch (e: any) {
-      setErr(e?.message ?? "Sign in failed");
+      setErr(t("retry"));
     } finally {
       setBusy(false);
     }
@@ -122,17 +125,17 @@ export default function SignIn() {
           showsVerticalScrollIndicator={false}
         >
           <Pressable onPress={() => router.back()} style={styles.back} testID="signin-back">
-            <Text style={[typography.body, { color: colors.textMedium }]}>← Back</Text>
+            <Text style={[typography.body, { color: colors.textMedium }]}>{t("back")}</Text>
           </Pressable>
           <Text style={[typography.h2, { color: colors.textHigh }]} testID="signin-title">
-            Welcome back
+            {t("signIn")}
           </Text>
           <Text style={[typography.body, { color: colors.textMedium, marginBottom: spacing.xxl }]}>
-            Sign in to continue creating.
+            {t("subtitle")}
           </Text>
           <View style={{ gap: spacing.lg }}>
             <Input
-              label="Email"
+              label={t("email")}
               value={email}
               onChangeText={setEmail}
               autoCapitalize="none"
@@ -142,7 +145,7 @@ export default function SignIn() {
               placeholder="you@example.com"
             />
             <Input
-              label="Password"
+              label={t("password")}
               value={password}
               onChangeText={setPassword}
               secureTextEntry
@@ -155,14 +158,14 @@ export default function SignIn() {
               testID="signin-forgot-link"
               style={{ alignSelf: "flex-end" }}
             >
-              <Text style={[typography.caption, { color: colors.aiAccent }]}>Forgot password?</Text>
+              <Text style={[typography.caption, { color: colors.aiAccent }]}>{t("forgot")}</Text>
             </Pressable>
             {err ? (
               <Text style={[typography.caption, { color: colors.danger }]} testID="signin-error">
                 {err}
               </Text>
             ) : null}
-            <Button label="Sign in" onPress={submit} loading={busy} testID="auth-signin-submit-button" />
+            <Button label={t("signIn")} onPress={submit} loading={busy} testID="auth-signin-submit-button" />
             {googleConfigured() ? (
               <>
                 <View style={styles.divider}>
@@ -198,7 +201,7 @@ export default function SignIn() {
               style={{ alignSelf: "center", marginTop: spacing.md }}
             >
               <Text style={[typography.body, { color: colors.textMedium }]}>
-                New here? <Text style={{ color: colors.primary }}>Create account</Text>
+                <Text style={{ color: colors.primary }}>{t("createAccount")}</Text>
               </Text>
             </Pressable>
           </View>
