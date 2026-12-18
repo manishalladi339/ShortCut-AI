@@ -9,6 +9,7 @@ class HighlightCandidate(BaseModel):
     asset_id: str
     intelligence_id: str
     unit_index: int = Field(ge=0)
+    source_kind: Literal["transcript", "visual"] = "transcript"
     start: float = Field(ge=0)
     end: float = Field(gt=0)
     text: str

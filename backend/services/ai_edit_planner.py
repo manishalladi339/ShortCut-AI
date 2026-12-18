@@ -48,6 +48,7 @@ from services.speaker_editing import (
     speaker_allowed,
 )
 from services.story_director import build_story_beats
+from services.visual_story import build_visual_story_candidates, chronological_visual_narrative
 from services.transition_planning import broll_fade_ticks, bounded_fade_ticks
 
 
@@ -124,6 +125,7 @@ async def build_plan(
             "kind": 1,
             "width": 1,
             "height": 1,
+            "created_at": 1,
         },
     ).to_list(len(asset_ids))
     assets = {asset["id"]: asset for asset in asset_docs}
@@ -218,6 +220,12 @@ async def build_plan(
                 }
             )
 
+    visual_only = not candidates and not body.include_speakers and not body.exclude_speakers
+    if visual_only:
+        candidates = build_visual_story_candidates(
+            visual_candidates, assets, query_vector,
+            min_clip_sec=body.min_clip_sec, max_clip_sec=body.max_clip_sec,
+        )
     if body.director_mode == "multi_asset":
         chosen = select_multi_asset_candidates(
             candidates,
@@ -244,19 +252,22 @@ async def build_plan(
                 "error": {
                     "code": "planner.no_viable_highlights",
                     "message": (
-                        "No analyzed transcript units met the requested "
+                        "No analyzed spoken or visual moments met the requested "
                         "clip constraints"
                     ),
                 }
             },
         )
 
-    narrative = await structure_narrative(
-        objective=objective,
-        project=project,
-        candidates=chosen,
-        target_audience=body.target_audience,
-        project_intelligence=project_intelligence,
+    narrative = (
+        chronological_visual_narrative(chosen, assets)
+        if visual_only else await structure_narrative(
+            objective=objective,
+            project=project,
+            candidates=chosen,
+            target_audience=body.target_audience,
+            project_intelligence=project_intelligence,
+        )
     )
     chosen_by_key = {_candidate_key(item): item for item in chosen}
     ordered: list[dict] = []
@@ -280,10 +291,11 @@ async def build_plan(
             ).get(_candidate_key(candidate), "body")
             ordered.append(candidate)
 
-    ordered = rebalance_speaker_runs(
-        ordered,
-        max_same_speaker_run=body.max_same_speaker_run,
-    )
+    if not visual_only:
+        ordered = rebalance_speaker_runs(
+            ordered,
+            max_same_speaker_run=body.max_same_speaker_run,
+        )
 
     director_brief = (
         build_director_brief(
@@ -295,7 +307,7 @@ async def build_plan(
             min_source_assets=body.min_source_assets,
             max_source_share=body.max_source_share,
         )
-        if body.director_mode == "multi_asset"
+        if body.director_mode == "multi_asset" and not visual_only
         else {}
     )
 
@@ -419,7 +431,7 @@ async def build_plan(
                 f"({reframe['strategy']}, confidence {reframe['confidence']:.2f})"
             )
 
-        if body.remove_dead_air:
+        if body.remove_dead_air and not visual_only:
             source_segments, dead_air_removed = compact_source_ranges(
                 start=float(candidate["start"]),
                 end=float(candidate["end"]),
@@ -480,6 +492,8 @@ async def build_plan(
                                 "intelligence_id"
                             ],
                             "source_unit_index": candidate["unit_index"],
+                            "source_kind": "visual" if visual_only else "transcript",
+                            **({"source_observation_index": candidate["unit_index"]} if visual_only else {}),
                             "source_part_index": part_index,
                             "source_part_count": part_count,
                             "dead_air_removed_sec": dead_air_removed,
@@ -572,7 +586,7 @@ async def build_plan(
                     ),
                 }
 
-        broll = recommend_broll_for_highlight(
+        broll = [] if visual_only else recommend_broll_for_highlight(
             highlight=candidate,
             visual_candidates=visual_candidates,
             highlight_vector=semantic_vector,
@@ -728,7 +742,7 @@ async def build_plan(
                     }
                 )
 
-        if body.include_captions:
+        if body.include_captions and not visual_only:
             caption_text = candidate["text"].strip()[:500]
             operations.append(
                 {

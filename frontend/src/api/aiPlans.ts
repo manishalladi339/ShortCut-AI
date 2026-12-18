@@ -5,6 +5,7 @@ export interface HighlightCandidate {
   asset_id: string;
   intelligence_id: string;
   unit_index: number;
+  source_kind?: "transcript" | "visual";
   start: number;
   end: number;
   text: string;
