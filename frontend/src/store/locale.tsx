@@ -56,7 +56,7 @@ const copy = {
   proposal: ["Review changes","बदलाव देखें","మార్పులు చూడండి","மாற்றங்களை பாருங்க","ಬದಲಾವಣೆಗಳನ್ನು ನೋಡಿ","മാറ്റങ്ങൾ നോക്കൂ"],
   undo: ["Undo last change","पिछला बदलाव हटाएं","చివరి మార్పు వెనక్కి తీసుకోండి","கடைசி மாற்றத்தை திரும்பப் பெறுங்க","ಕೊನೆಯ ಬದಲಾವಣೆ ಹಿಂದಕ್ಕೆ ತೆಗೆದುಕೊಳ್ಳಿ","അവസാന മാറ്റം പിൻവലിക്കൂ"],
   beta: ["Local beta — some advanced tools are still in English.","लोकल बीटा — कुछ टूल अभी अंग्रेज़ी में हैं।","లోకల్ బీటా — కొన్ని టూల్స్ ఇంకా ఇంగ్లీష్‌లో ఉన్నాయి.","லோக்கல் பீட்டா — சில டூல்ஸ் இன்னும் ஆங்கிலத்தில் இருக்கு.","ಲೋಕಲ್ ಬೀಟಾ — ಕೆಲವು ಟೂಲ್ಸ್ ಇನ್ನೂ ಇಂಗ್ಲಿಷ್‌ನಲ್ಲಿವೆ.","ലോക്കൽ ബീറ്റ — ചില ടൂളുകൾ ഇപ്പോഴും ഇംഗ്ലീഷിലാണ്."],
-} satisfies Record<string, readonly string[]>;
+} satisfies Record<string, readonly [string,string,string,string,string,string]>;
 export type CopyKey = keyof typeof copy;
 type LocaleValue = { locale: Locale | null; loading: boolean; setLocale: (value: Locale) => Promise<void>; t: (key: CopyKey) => string };
 const Context = createContext<LocaleValue | null>(null);
@@ -71,7 +71,8 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
     return () => { active = false; };
   }, []);
   async function setLocale(value: Locale) {
-    await storage.setItem(key, value);
+    const saved = await storage.setItem(key, value);
+    if (!saved) throw new Error("Language could not be saved on this device.");
     setValue(value);
   }
   const index = Math.max(0, locales.findIndex(([id]) => id === locale));

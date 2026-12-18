@@ -1,7 +1,7 @@
 import { useLocalSearchParams, useRouter, Redirect } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuth } from "@/src/store/auth";
@@ -16,7 +16,7 @@ import { constrainedEditsApi, type ConstrainedEditProposal } from "@/src/api/con
 import { exportsApi, type ExportArtifact } from "@/src/api/exports";
 import { api } from "@/src/api/client";
 import { colors, spacing, typography } from "@/src/theme";
-import { WebView } from "react-native-webview";
+import VideoPreview from "@/src/components/VideoPreview";
 
 type Picked = { uri: string; name: string; mime: string; size: number; kind: "video" | "image" };
 const pause = (ms:number) => new Promise<void>(resolve => setTimeout(resolve,ms));
@@ -36,6 +36,7 @@ export default function CreateVideo() {
   const [result,setResult]=useState<ExportArtifact|null>(null); const [state,setState]=useState<ProjectState|null>(null);
   const [undoVersion,setUndoVersion]=useState<number|null>(null);
   const [loading,setLoading]=useState(Boolean(params.id));
+  const inFlight=useRef(false);
   const busy=phase!==null||loading;
   useEffect(()=>{if(!params.id||!user)return; let live=true; const projectId=params.id;
     void Promise.all([assetsApi.list({project_id:projectId,limit:100}),projectStateApi.get(projectId),exportsApi.list(projectId),projectsApi.get(projectId)]).then(([a,s,e,p])=>{if(live){setAssets(a.items);setState(s);setIdea(p.prompt??"");setResult(e.find(x=>x.status==="completed"&&x.download_url&&x.project_state_version===s.version)??null);}}).catch(e=>{if(live)setError(message(e));}).finally(()=>{if(live)setLoading(false);});
@@ -64,7 +65,8 @@ export default function CreateVideo() {
     setResult(done);
   }
   async function create(mode:"ai"|"basic"|"render"){
-    if(busy)return;
+    if(busy||inFlight.current)return;
+    inFlight.current=true;
     setError("");setProposal(null);setPhase("upload");
     try {
       let projectId=id;
@@ -75,39 +77,37 @@ export default function CreateVideo() {
       }
       for(const file of picked){
         const response=await fetch(file.uri); const blob=await response.blob();
-        const ticket=await assetsApi.presign({filename:file.name,mime_type:file.mime,kind:file.kind,size_bytes:blob.size||file.size,project_id:projectId});
-        if(!await uploadBinary(ticket.upload_url,ticket.upload_headers,blob))throw new Error("Upload failed: "+file.name);
-        await assetsApi.confirm(ticket.asset_id);
+        if(!blob.size)throw new Error("Empty file: "+file.name);
+        const ticket=await assetsApi.presign({filename:file.name,mime_type:file.mime,kind:file.kind,size_bytes:blob.size,project_id:projectId});
+        try {
+          if(!await uploadBinary(ticket.upload_url,ticket.upload_headers,blob))throw new Error("Upload failed: "+file.name);
+          await assetsApi.confirm(ticket.asset_id);
+        } catch (uploadError) {
+          // A lost confirmation response may have succeeded on the server.
+          const recovered=await assetsApi.get(ticket.asset_id).catch(()=>null);
+          if(recovered?.upload_status!=="uploaded"){
+            if(recovered?.upload_status==="pending")await assetsApi.remove(ticket.asset_id).catch(()=>{});
+            throw uploadError;
+          }
+        }
         setPicked(old=>old.filter(x=>x.uri!==file.uri));
       }
       let list=(await assetsApi.list({project_id:projectId,limit:100})).items;
-      for(const asset of list.filter(a=>a.processing_status!=="ready")){
+      for(const asset of list.filter(a=>a.processing_status!=="ready"&&a.upload_status==="uploaded")){
         if(asset.processing_job_id)await waitJob(asset.processing_job_id);
       }
       list=(await assetsApi.list({project_id:projectId,limit:100})).items;
       setAssets(list);
       const videos=list.filter(a=>a.kind==="video"&&a.processing_status==="ready").sort((a,b)=>a.created_at.localeCompare(b.created_at));
       if(!videos.length)throw new Error(t("needVideo"));
-      if(list.some(a=>a.processing_status!=="ready"&&(a.kind==="video"||a.kind==="image")))throw new Error("One or more media files could not be processed. Open advanced tools to remove failed files and retry.");
+      if(list.some(a=>a.upload_status==="uploaded"&&a.processing_status!=="ready"&&(a.kind==="video"||a.kind==="image")))throw new Error("One or more media files could not be processed. Open advanced tools to remove failed files and retry.");
       let s=await projectStateApi.get(projectId);
       if(activeVideo(s)?.clips.length){await render(projectId,s);return;}
       if(mode==="render")throw new Error("No edit yet.");
       if(mode==="basic"){
-        // Explicitly non-AI: append grounded, owned video clips in import order.
-        // Versioned operations validate each asset; snapshots retain undo history.
         setPhase("plan");
-        let remaining=45;
-        for(let i=0;i<videos.length&&remaining>0;i++){
-          const a=videos[i]; const seq=s.sequences.find(x=>x.id===s.active_sequence_id)!;
-          const track=activeVideo(s)!;
-          const seconds=Math.min(a.duration_sec??0,remaining,Math.max(1,45/videos.length));
-          if(seconds<=0)continue;
-          const ticks=Math.floor(seconds*seq.timebase.numerator/seq.timebase.denominator);
-          if(ticks<1)continue;
-          const start=track.clips.reduce((end,c)=>Math.max(end,c.timeline_start+c.duration),0);
-          s=await api<ProjectState>("/projects/"+projectId+"/operations",{method:"POST",body:{expected_version:s.version,operation:"add_clip",payload:{sequence_id:seq.id,track_id:track.id,asset_id:a.id,timeline_start:start,duration:ticks,source_start:0,source_duration:ticks,metadata:{local_quick_cut:true}}}});
-          setState(s);remaining-=seconds;
-        }
+        s=await api<ProjectState>("/projects/"+projectId+"/quick-cut",{method:"POST",body:{expected_version:s.version,asset_ids:videos.map(a=>a.id)}});
+        setState(s);
       }else{
         setPhase("analyze");
         for(const a of list.filter(x=>x.processing_status==="ready"&&(x.kind==="video"||x.kind==="image"))){
@@ -121,7 +121,7 @@ export default function CreateVideo() {
         setState(s);
       }
       await render(projectId,s);
-    } catch(e){setError(message(e));} finally{setPhase(null);}
+    } catch(e){setError(message(e)); if(id)void assetsApi.list({project_id:id,limit:100}).then(r=>setAssets(r.items)).catch(()=>{});} finally{inFlight.current=false;setPhase(null);}
   }
   async function prepareChange(){
     if(!id||!change.trim()||busy)return;
@@ -145,14 +145,14 @@ export default function CreateVideo() {
   const url=result?.download_url;
   return <SafeAreaView style={{flex:1,backgroundColor:colors.bg}}>
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:spacing.screenPadding,gap:16,paddingBottom:40}}>
-      <Pressable onPress={()=>router.back()}><Text style={{color:colors.aiAccent}}>‹ {t("back")}</Text></Pressable>
+      <Pressable disabled={busy} onPress={()=>router.back()}><Text style={{color:colors.aiAccent}}>‹ {t("back")}</Text></Pressable>
       <Text style={[typography.h1,{color:colors.textHigh}]}>{url?t("ready"):t("newVideo")}</Text>
       {loading?<ActivityIndicator/>:null}
       {!hasEdit&&<>
         <Button testID="create-media-picker" label={t("add")} variant="secondary" disabled={busy} onPress={choose}/>
-        <Button label={t("files")} variant="secondary" disabled={busy} onPress={chooseFiles}/>
+        <Button testID="create-file-picker" label={t("files")} variant="secondary" disabled={busy} onPress={chooseFiles}/>
         {picked.map((p,i)=><View key={p.uri+i} style={{flexDirection:"row",gap:12,alignItems:"center"}}><Text style={{flex:1,color:colors.textHigh}} numberOfLines={1}>{i+1}. {p.name}</Text><Pressable disabled={busy} onPress={()=>setPicked(old=>old.filter((_,index)=>index!==i))}><Text style={{color:colors.aiAccent}}>{t("remove")}</Text></Pressable></View>)}
-        {assets.map(a=><Text key={a.id} style={{color:colors.textMedium}}>✓ {a.filename}</Text>)}
+        {assets.map(a=><View key={a.id} style={{flexDirection:"row",alignItems:"center",gap:12}}><Text style={{flex:1,color:colors.textMedium}}>{a.processing_status==="ready"?"✓":"·"} {a.filename}</Text><Pressable disabled={busy} onPress={async()=>{try{await assetsApi.remove(a.id);setAssets(old=>old.filter(x=>x.id!==a.id));}catch(e){setError(message(e));}}}><Text style={{color:colors.aiAccent}}>{t("remove")}</Text></Pressable></View>)}
         <Text style={[typography.bodyMed,{color:colors.textHigh}]}>{t("idea")}</Text>
         <TextInput testID="create-idea" value={idea} onChangeText={setIdea} editable={!busy} multiline maxLength={1800} placeholder={t("placeholder")} placeholderTextColor={colors.textLow} style={{color:colors.textHigh,backgroundColor:colors.surface1,padding:16,borderRadius:14,minHeight:100,fontSize:17,textAlignVertical:"top"}}/>
         <Button testID="create-ai-button" label={t("automatic")} disabled={busy} onPress={()=>create("ai")}/>
@@ -164,7 +164,7 @@ export default function CreateVideo() {
       {hasEdit&&!url&&!busy&&<Button label={t("preview")} onPress={()=>create("render")}/>}
       {url&&<>
         <View style={{height:360,backgroundColor:"#000",borderRadius:16,overflow:"hidden"}}>
-          <WebView source={{html:'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0;background:black;display:flex;align-items:center;height:100vh"><video controls playsinline style="width:100%;max-height:100%" src="'+url.replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;")+'"></video></body>'}} originWhitelist={["*"]} allowsInlineMediaPlayback mediaPlaybackRequiresUserAction scrollEnabled={false} style={{backgroundColor:"#000"}}/>
+          <VideoPreview url={url} />
         </View>
         <Button label={t("watch")} onPress={()=>void Linking.openURL(url).catch(()=>Alert.alert(t("retry")))}/>
         {result?.qa_status==="failed"&&<Text style={{color:colors.danger}}>{t("retry")} (quality check failed)</Text>}

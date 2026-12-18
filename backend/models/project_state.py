@@ -171,6 +171,11 @@ class ProjectStateDocument(BaseModel):
         return self
 
 
+class QuickCutRequest(BaseModel):
+    expected_version: int = Field(ge=1)
+    asset_ids: list[str] = Field(min_length=1, max_length=100)
+
+
 class ProjectStateReplace(BaseModel):
     expected_version: int = Field(ge=1)
     active_sequence_id: str

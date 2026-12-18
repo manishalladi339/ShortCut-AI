@@ -2,13 +2,14 @@
 This branch is a safe incremental development branch, not a public release. Keep main untouched until validation.
 ## Local goal
 A creator chooses English, Hindi, Telugu, Tamil, Kannada or Malayalam, registers, selects clips in one pass, creates and watches a draft. All six languages need native-speaker review. The simplified UI is localized; legacy advanced tools, legal documents, provider errors and portions of auth/account screens remain English beta. The optional server-side multilingual edit-intent adapter uses a configurable OpenAI-compatible model for non-English editing requests when API credits are available. It interprets only; the existing deterministic planner must still validate the edit. Native-language interpretation quality, expanded editing vocabulary and voice remain unverified. Do not claim full conversational or voice support yet. Keep the app language separate from captions and spoken input.
-The AI option uses the existing paid intelligence pipeline and therefore needs working API credits. Quick cut is explicitly non-AI, joins video segments in import order, and does not use paid AI, add captions, music, or interpret the prompt. It exists to prove phone uploads, versioned operations, rendering and playback before paying for model testing. It does not replace the AI vision.
+Quick cut now commits its first timeline atomically after validating all selected video assets. Browser preview uses a real HTML video element; native preview uses WebView. The web smoke server handles deep-link refreshes.\n\nThe AI option uses the existing paid intelligence pipeline and therefore needs working API credits. Quick cut is explicitly non-AI, joins video segments in import order, and does not use paid AI, add captions, music, or interpret the prompt. It exists to prove phone uploads, versioned operations, rendering and playback before paying for model testing. It does not replace the AI vision.
 ## Windows PC + iPhone over LAN
 Install Docker Desktop (Linux containers), Git, Node.js 22 or newer (22 recommended) and Yarn classic; use Expo Go only if it supports the repository's Expo SDK 55, otherwise use an SDK-compatible development build or web preview. Keep PC and iPhone on the same trusted Wi-Fi. Do not expose this development server to the internet. In PowerShell from the checkout:
 ```powershell
 git fetch origin
 git switch feature/india-first-local-beta
 # If branch does not exist locally: git switch --track origin/feature/india-first-local-beta
+git pull --ff-only origin feature/india-first-local-beta
 ipconfig
 # Replace with your PC's active Wi-Fi IPv4 address, not the example.
 $env:APP_PUBLIC_URL="http://192.168.1.100:8001"

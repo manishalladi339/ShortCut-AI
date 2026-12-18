@@ -63,7 +63,7 @@ jobs:
       - name: Serve web app
         working-directory: frontend
         run: |
-          python3 -m http.server 8081 --directory dist > /tmp/shortcut-web.log 2>&1 &
+          python3 scripts/serve-web.py --directory dist --port 8081 > /tmp/shortcut-web.log 2>&1 &
           for i in {1..30}; do
             if curl --fail --silent http://localhost:8081 >/dev/null; then
               exit 0
