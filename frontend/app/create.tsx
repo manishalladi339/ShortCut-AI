@@ -41,7 +41,7 @@ export default function CreateVideo() {
   const inFlight=useRef(false);
   const busy=phase!==null||loading;
   useEffect(()=>{if(!params.id||!user)return; let live=true; const projectId=params.id;
-    void Promise.all([assetsApi.list({project_id:projectId,limit:100}),projectStateApi.get(projectId),exportsApi.list(projectId),projectsApi.get(projectId)]).then(([a,s,e,p])=>{if(live){setAssets(a.items);setState(s);setIdea(p.prompt??"");setResult(e.find(x=>x.status==="completed"&&x.download_url&&x.project_state_version===s.version)??null);}}).catch(e=>{if(live)setError(message(e));}).finally(()=>{if(live)setLoading(false);});
+    void Promise.all([assetsApi.list({project_id:projectId,limit:100}),projectStateApi.get(projectId),exportsApi.list(projectId),projectsApi.get(projectId)]).then(([a,s,e,p])=>{if(live){setAssets(a.items);setState(s);setIdea(p.prompt??"");setResult(e.find(x=>x.status==="completed"&&(x.preview_url||x.download_url)&&x.project_state_version===s.version)??null);}}).catch(e=>{if(live)setError(message(e));}).finally(()=>{if(live)setLoading(false);});
     return()=>{live=false;};
   },[params.id,user]);
   async function choose() {
@@ -58,13 +58,18 @@ export default function CreateVideo() {
       setPicked(old=>[...old,...r.assets.map(a=>({uri:a.uri,name:a.name,mime:a.mimeType??"application/octet-stream",size:a.size??0,kind:(a.mimeType?.startsWith("video/")||/\.(mp4|mov|m4v|webm)$/i.test(a.name))?"video" as const:"image" as const}))].slice(0,12));
     }catch(e){setError(message(e));}
   }
-  async function render(projectId:string,s:ProjectState){
-    setPhase("render"); setState(s); setResult(null);
-    const queued=await exportsApi.create(projectId,{sequence_id:s.active_sequence_id,preset:"vertical_1080p"});
+  async function render(projectId:string,s:ProjectState,approvedPreviewId?:string){
+    setPhase("render"); setState(s); if(!approvedPreviewId)setResult(null);
+    const queued=await exportsApi.create(projectId,{sequence_id:s.active_sequence_id,preset:approvedPreviewId?"vertical_1080p":"preview_480p",approved_preview_id:approvedPreviewId});
     await waitJob(queued.job_id);
     const done=await exportsApi.get(projectId,queued.id);
-    if(done.status!=="completed"||!done.download_url)throw new Error("Video completed without a download URL.");
+    if(done.status!=="completed"||!(done.preview_url||done.download_url))throw new Error("Video completed without a playback URL.");
     setResult(done);
+  }
+  async function approveExport(){
+    if(!id||!state||!result?.preview_url||result.project_state_version!==state.version||busy||inFlight.current)return;
+    inFlight.current=true;setError("");
+    try{await render(id,state,result.id);}catch(e){setError(message(e));}finally{inFlight.current=false;setPhase(null);}
   }
   async function create(mode:"ai"|"basic"|"render", briefOverride?:string){
     const brief=briefOverride??idea;
@@ -157,11 +162,12 @@ export default function CreateVideo() {
   if(!user)return <Redirect href="/"/>;
   if(!locale)return <Redirect href="/language"/>;
   const hasEdit=Boolean(state&&activeVideo(state)?.clips.length);
-  const url=result?.download_url;
+  const isPreview=result?.preset==="preview_480p";
+  const url=isPreview?result?.preview_url:result?.download_url;
   return <SafeAreaView style={{flex:1,backgroundColor:colors.bg}}>
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:spacing.screenPadding,gap:16,paddingBottom:40}}>
       <Pressable disabled={busy} onPress={()=>router.back()}><Text style={{color:colors.aiAccent}}>‹ {t("back")}</Text></Pressable>
-      <Text style={[typography.h1,{color:colors.textHigh}]}>{url?t("ready"):t("newVideo")}</Text>
+      <Text style={[typography.h1,{color:colors.textHigh}]}>{url?t(isPreview?"previewReady":"ready"):t("newVideo")}</Text>
       {loading?<ActivityIndicator/>:null}
       {!hasEdit&&<>
         <Button testID="create-media-picker" label={t("add")} variant="secondary" disabled={busy} onPress={choose}/>
@@ -180,9 +186,9 @@ export default function CreateVideo() {
       {hasEdit&&!url&&!busy&&<Button label={t("preview")} onPress={()=>create("render")}/>}
       {url&&<>
         <View style={{height:360,backgroundColor:"#000",borderRadius:16,overflow:"hidden"}}>
-          <VideoPreview url={url} />
+          <VideoPreview url={url} protectedPreview={isPreview} />
         </View>
-        <Button label={t("watch")} onPress={()=>void Linking.openURL(url).catch(()=>Alert.alert(t("retry")))}/>
+        {isPreview?<><Text style={{color:colors.textMedium}}>{t("previewHelp")}</Text><Button testID="approve-final-export" label={t("approveExport")} disabled={busy} onPress={()=>void approveExport()}/></>:<Button label={t("watch")} disabled={busy} onPress={()=>void Linking.openURL(url).catch(()=>Alert.alert(t("retry")))}/>}
         {result?.qa_status==="failed"&&<Text style={{color:colors.danger}}>{t("retry")} (quality check failed)</Text>}
       </>}
       {hasEdit&&<>

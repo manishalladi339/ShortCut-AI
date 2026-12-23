@@ -32,11 +32,14 @@ test("email user chooses language and creates a real no-credit video", async ({ 
   await page.getByTestId("create-basic-button").click();
   const video = page.getByTestId("rendered-video");
   await expect(video).toBeVisible({timeout:150_000});
+  await expect(page.getByTestId("approve-final-export")).toBeVisible();
+  await expect(video).toHaveAttribute("controlslist", /nodownload/);
   const url = await video.getAttribute("src");
   expect(url).toBeTruthy();
   const output = await page.request.get(url!);
   expect(output.ok()).toBeTruthy();
   expect((await output.body()).byteLength).toBeGreaterThan(1000);
+  await expect(page.getByText("Watch or download", {exact:true})).toHaveCount(0);
 });
 test("language selection persists before account creation", async ({ page }) => {
   await page.goto("/");
