@@ -151,3 +151,18 @@ async def apply_ai_edit_plan(
     )
     await refresh_creator_memory(user_id=user["id"])
     return ProjectStateOut(**state)
+
+ 
+@router.get("/{project_id}/ai-usage")
+async def get_project_ai_usage(project_id: str, user: dict = Depends(get_current_user)) -> dict:
+    db = get_db()
+    if not await db.projects.find_one({"id": project_id, "user_id": user["id"]}, {"_id": 1}):
+        raise HTTPException(404, detail="Project not found")
+    row = await db.ai_project_budgets.find_one({"_id": f"{user['id']}:{project_id}"}, {"_id": 0}) or {}
+    calls = row.get("calls") or []
+    known = [call["estimated_usd"] for call in calls if isinstance(call.get("estimated_usd"), (int, float))]
+    return {"call_count": len(calls), "estimated_recorded_usd": round(sum(known), 6),
+            "unpriced_or_unconfirmed_calls": len(calls) - len(known),
+            "reserved_cents": row.get("reserved_cents", 0),
+            "reservation_limit_cents": settings.AI_PROJECT_RESERVATION_CENTS,
+            "is_invoice_total": False}

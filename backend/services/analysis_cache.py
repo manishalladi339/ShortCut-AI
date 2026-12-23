@@ -22,6 +22,8 @@ def analysis_signature(asset: dict) -> str:
 class AnalysisCache:
     def __init__(self, asset: dict, user_id: str):
         self.key = user_id + ":" + analysis_signature(asset)
+        self.user_id = user_id
+        self.asset_id = asset["id"]
 
     async def run(self, stage: str, producer):
         db = get_db()
@@ -29,8 +31,14 @@ class AnalysisCache:
         if doc and stage in doc:
             return doc[stage]
         value = await producer()
+        owner_query = {"id": self.asset_id, "user_id": self.user_id}
+        if not await db.assets.find_one(owner_query, {"_id": 1}):
+            raise RuntimeError("Source was deleted during analysis")
         await db.ai_analysis_stage_cache.update_one(
-            {"_id": self.key}, {"$set": {stage: value, "updated_at": utc_now()}},
-            upsert=True,
+            {"_id": self.key}, {"$set": {stage: value, "updated_at": utc_now(),
+            "user_id": self.user_id, "asset_id": self.asset_id}}, upsert=True,
         )
+        if not await db.assets.find_one(owner_query, {"_id": 1}):
+            await db.ai_analysis_stage_cache.delete_one({"_id": self.key})
+            raise RuntimeError("Source was deleted during analysis")
         return value

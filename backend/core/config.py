@@ -135,6 +135,7 @@ class Settings:
     VISION_MODEL: str = os.environ.get("VISION_MODEL", "gpt-6.1-terra")
     MAX_VISION_FRAMES: int = int(os.environ.get("MAX_VISION_FRAMES", "6"))
     AI_PROJECT_RESERVATION_CENTS: int = int(os.environ.get("AI_PROJECT_RESERVATION_CENTS", "100"))
+    AI_GLOBAL_RESERVATION_CENTS: int = int(os.environ.get("AI_GLOBAL_RESERVATION_CENTS", "0"))
     AI_BETA_MAX_AUDIO_SEC: int = int(os.environ.get("AI_BETA_MAX_AUDIO_SEC", "300"))
     EMBEDDING_PROVIDER: str = os.environ.get("EMBEDDING_PROVIDER", "openai")
     EMBEDDING_MODEL: str = os.environ.get(

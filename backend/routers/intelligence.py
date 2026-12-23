@@ -75,7 +75,7 @@ async def analyze_asset(
     try:
         await db.ai_analysis_locks.update_one(
             {"_id": lock_key, "expires_at": {"$lte": now}},
-            {"$set": {"token": token, "expires_at": now + timedelta(seconds=60)}},
+            {"$set": {"token": token, "user_id": user["id"], "expires_at": now + timedelta(seconds=60)}},
             upsert=True,
         )
     except DuplicateKeyError:
@@ -87,7 +87,9 @@ async def analyze_asset(
             {"_id": 0}, sort=[("created_at", -1)],
         )
         if existing:
-            return AnalyzeAssetOut(job_id=existing["job_id"], intelligence_id=existing["id"], status=existing["status"])
+            if existing["status"] == "completed" or await db.jobs.find_one({"id": existing["job_id"]}, {"_id": 1}):
+                return AnalyzeAssetOut(job_id=existing["job_id"], intelligence_id=existing["id"], status=existing["status"])
+            await db.media_intelligence.update_one({"id": existing["id"]}, {"$set": {"status": "failed", "updated_at": now}})
         await enforce_daily_intelligence_limit(user=user)
         intelligence_id = str(uuid.uuid4())
         job_id = str(uuid.uuid4())

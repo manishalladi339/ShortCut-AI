@@ -242,6 +242,9 @@ async def delete_asset(asset_id: str, user: dict = Depends(get_current_user)) ->
     storage.delete_prefix(f"users/{user['id']}/derived/{asset_id}/")
     await db.jobs.delete_many({"asset_id": asset_id, "user_id": user["id"]})
     await db.assets.delete_one({"id": asset_id, "user_id": user["id"]})
+    await db.ai_analysis_stage_cache.delete_many({"asset_id": asset_id, "user_id": user["id"]})
+    await db.media_intelligence.delete_many({"asset_id": asset_id, "user_id": user["id"]})
+    await db.ai_analysis_locks.delete_one({"_id": user["id"] + ":" + asset_id})
     return {"ok": True}
 
 

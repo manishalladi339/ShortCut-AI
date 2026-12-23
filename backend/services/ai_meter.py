@@ -32,9 +32,11 @@ def project_ai_scope(user_id: str, project_id: str | None):
 
 async def reserve_call(kind: str, model: str, cents: int):
     scope = _scope.get()
+    if not settings.AI_FEATURES_ENABLED:
+        raise HTTPException(503, detail='AI is temporarily disabled.')
+    if scope is None and settings.AI_GLOBAL_RESERVATION_CENTS > 0:
+        raise HTTPException(503, detail='AI request has no project accounting scope.')
     if scope is None:
-        # Legacy/internal callers retain their existing behavior. Metered beta
-        # entrypoints explicitly establish a scope.
         return None
     user_id, project_id = scope
     cap = settings.AI_PROJECT_RESERVATION_CENTS
@@ -45,7 +47,7 @@ async def reserve_call(kind: str, model: str, cents: int):
     key = f"{user_id}:{project_id}"
     try:
         await db.ai_project_budgets.update_one(
-            {"_id": key}, {"$setOnInsert": {"reserved_cents": 0}}, upsert=True,
+            {"_id": key}, {"$setOnInsert": {"reserved_cents": 0, "user_id": user_id, "project_id": project_id}}, upsert=True,
         )
     except DuplicateKeyError:
         pass
@@ -58,6 +60,20 @@ async def reserve_call(kind: str, model: str, cents: int):
     )
     if not result.modified_count:
         raise HTTPException(429, detail="Project AI allowance exhausted. Try a smaller project or Quick Cut.")
+    global_cap = settings.AI_GLOBAL_RESERVATION_CENTS
+    if global_cap > 0:
+        try:
+            await db.ai_global_budget.update_one({"_id": "local-beta"}, {"$setOnInsert": {"reserved_cents": 0}}, upsert=True)
+        except DuplicateKeyError:
+            pass
+        global_result = await db.ai_global_budget.update_one(
+            {"_id": "local-beta", "reserved_cents": {"$lte": global_cap - cents}},
+            {"$inc": {"reserved_cents": cents}},
+        )
+        if not global_result.modified_count:
+            await db.ai_project_budgets.update_one({"_id": key, "calls.id": request_id},
+                {"$inc": {"reserved_cents": -cents}, "$pull": {"calls": {"id": request_id}}})
+            raise HTTPException(429, detail="Local beta AI allowance exhausted. Quick Cut still works.")
     return (key, request_id)
 
 
@@ -83,7 +99,8 @@ async def record_response(ticket, response, *, model: str, audio_seconds=None):
         payload = response.json()
     except ValueError:
         payload = {}
-    usage = payload.get("usage") or {} if isinstance(payload, dict) else {}
+    usage = payload.get("usage") if isinstance(payload, dict) else None
+    usage = usage if isinstance(usage, dict) else {}
     key, request_id = ticket
     status = "response_ok" if response.is_success else "response_error"
     try:
