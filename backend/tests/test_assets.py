@@ -117,3 +117,61 @@ def test_confirm_without_upload_400(api_url, session, fresh_user):
 def test_assets_require_auth(api_url, session):
     response = session.get(f"{api_url}/assets")
     assert response.status_code == 401
+
+
+def test_local_stream_upload_and_empty_retry_preserve_object(
+    api_url, base_url, session, fresh_user
+):
+    response = session.post(
+        f"{api_url}/assets/presign-upload",
+        json={"filename": "TEST_stream.mp4", "mime_type": "video/mp4",
+              "kind": "video", "size_bytes": 9},
+        headers=fresh_user["auth_headers"],
+    )
+    assert response.status_code == 201, response.text
+    ticket = response.json()
+    url = ticket["upload_url"]
+    if url.startswith("/"):
+        url = base_url + url
+    if "/_local-storage/" not in url:
+        import pytest
+        pytest.skip("Local storage stream regression")
+    put = requests.put(url, data=iter([b"abc", b"def", b"ghi"]),
+                       headers=ticket["upload_headers"], timeout=20)
+    assert put.status_code == 200, put.text
+    assert put.json()["bytes"] == 9
+    empty = requests.put(url, data=b"", headers=ticket["upload_headers"], timeout=20)
+    assert empty.status_code == 400, empty.text
+    assert requests.get(url, timeout=20).content == b"abcdefghi"
+
+
+def test_local_stream_limit_and_disconnect_leave_existing_object(tmp_path, monkeypatch):
+    import asyncio
+    import pytest
+    from fastapi import HTTPException
+    from routers import assets
+    from services.storage import LocalStorage
+
+    storage = LocalStorage.__new__(LocalStorage)
+    storage.root = tmp_path
+    monkeypatch.setattr(assets, "_local_storage", lambda: storage)
+    monkeypatch.setattr(assets.settings, "MAX_UPLOAD_BYTES", 5)
+    storage.write_local("test.mp4", b"old")
+
+    class TooLarge:
+        async def stream(self):
+            yield b"123"
+            yield b"456"
+
+    class Interrupted:
+        async def stream(self):
+            yield b"new"
+            raise RuntimeError("connection lost")
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(assets.local_put("test.mp4", TooLarge()))
+    assert error.value.status_code == 413
+    with pytest.raises(RuntimeError, match="connection lost"):
+        asyncio.run(assets.local_put("test.mp4", Interrupted()))
+    assert storage.local_path("test.mp4").read_bytes() == b"old"
+    assert list(tmp_path.iterdir()) == [storage.local_path("test.mp4")]

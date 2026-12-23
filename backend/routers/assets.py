@@ -3,6 +3,9 @@ import os
 import uuid
 from datetime import datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from starlette.concurrency import run_in_threadpool
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, Response
@@ -272,14 +275,36 @@ def _local_storage() -> LocalStorage:
 
 @local_storage_router.put("/{storage_key:path}")
 async def local_put(storage_key: str, request: Request) -> dict:
-    body = await request.body()
-    if not body:
-        raise HTTPException(
-            status_code=400,
-            detail={"error": {"code": "upload.empty", "message": "Empty body"}},
-        )
-    written = _local_storage().write_local(storage_key, body)
-    return {"ok": True, "bytes": written}
+    # Long original videos can approach MAX_UPLOAD_BYTES. Do not buffer the
+    # complete HTTP body in the API process or expose a partially written object.
+    storage = _local_storage()
+    path = storage.local_path(storage_key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    limit = settings.MAX_UPLOAD_BYTES
+    written = 0
+    temporary_path = None
+    try:
+        with NamedTemporaryFile(dir=path.parent, prefix=".upload-", delete=False) as temporary:
+            temporary_path = Path(temporary.name)
+            async for chunk in request.stream():
+                written += len(chunk)
+                if written > limit:
+                    raise HTTPException(
+                        status_code=413,
+                        detail={"error": {"code": "upload.too_large", "message": "Upload exceeds the configured size limit"}},
+                    )
+                if chunk:
+                    await run_in_threadpool(temporary.write, chunk)
+        if not written:
+            raise HTTPException(
+                status_code=400,
+                detail={"error": {"code": "upload.empty", "message": "Empty body"}},
+            )
+        await run_in_threadpool(temporary_path.replace, path)
+        return {"ok": True, "bytes": written}
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
 
 
 @local_storage_router.get("/{storage_key:path}")

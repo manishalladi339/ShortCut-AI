@@ -114,12 +114,12 @@ class LocalStorage(StorageBackend):
         source = self.local_path(key)
         if not source.is_file():
             raise FileNotFoundError(key)
-        destination.write_bytes(source.read_bytes())
+        shutil.copyfile(source, destination)
 
     def upload_file(self, key: str, source: Path, content_type: str | None = None) -> None:
         destination = self.local_path(key)
         destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(source.read_bytes())
+        shutil.copyfile(source, destination)
 
     def delete_prefix(self, prefix: str) -> int:
         path = self.local_path(prefix)
