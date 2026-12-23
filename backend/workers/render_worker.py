@@ -17,6 +17,7 @@ from services import job_service
 from services.export_qa import analyze_export
 from services.media_probe import probe
 from services.render_executor import execute
+from services.preview_policy import PREVIEW_PRESET
 from services.storage import get_storage
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s :: %(message)s")
@@ -132,10 +133,11 @@ async def process_one() -> bool:
         plan = RenderPlan(**job["payload"]["render_plan"])
         with TemporaryDirectory(prefix="shortcut-export-") as tmp:
             output = Path(tmp) / "output.mp4"
-            result = execute(plan, output)
+            is_preview = export["preset"] == PREVIEW_PRESET
+            result = execute(plan, output, preview=is_preview)
             await _progress(job, 75)
 
-            metadata = probe(output)
+            metadata = {**probe(output), "watermarked_preview": is_preview}
             audio_mastering = result.get("audio_mastering") or {}
             if audio_mastering:
                 metadata = {

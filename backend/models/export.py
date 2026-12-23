@@ -9,7 +9,8 @@ from models.export_qa import ExportQAReport
 
 class ExportRequest(BaseModel):
     sequence_id: str | None = None
-    preset: str = Field(default="vertical_1080p", pattern="^(vertical_1080p|source)$")
+    preset: str = Field(default="preview_480p", pattern="^(preview_480p|vertical_1080p|source)$")
+    approved_preview_id: str | None = None
 
 
 class ExportOut(BaseModel):
@@ -23,6 +24,7 @@ class ExportOut(BaseModel):
     job_id: str
     storage_key: str | None = None
     download_url: str | None = None
+    preview_url: str | None = None
     duration_sec: float | None = None
     render_metadata: dict = Field(default_factory=dict)
     qa_status: str | None = None

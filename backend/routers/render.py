@@ -16,6 +16,7 @@ from models.render_plan import RenderPlan
 from services import job_service
 from services.export_recovery import export_updates_from_job
 from services.render_plan import compile_render_plan
+from services.preview_policy import PREVIEW_PRESET, preview_plan, preview_approval_query
 from services.rate_limit import enforce_rate_limit
 from services.storage import get_storage
 from services.usage_limits import enforce_daily_render_limit, enforce_render_concurrency
@@ -59,9 +60,13 @@ async def _reconcile_export_from_job(doc: dict) -> dict:
 
 def _export_out(doc: dict) -> ExportOut:
     download_url = None
+    preview_url = None
     if doc.get("storage_key") and doc.get("status") == "completed":
-        download_url = get_storage().presign_download(doc["storage_key"])
-    return ExportOut(**{**doc, "download_url": download_url})
+        if doc["preset"] == PREVIEW_PRESET:
+            preview_url = get_storage().presign_download(doc["storage_key"], ttl_seconds=600)
+        else:
+            download_url = get_storage().presign_download(doc["storage_key"])
+    return ExportOut(**{**doc, "download_url": download_url, "preview_url": preview_url})
 
 
 @router.post("/{project_id}/render-plan", response_model=RenderPlan)
@@ -111,9 +116,27 @@ async def create_export(
         )
 
     db = get_db()
+    if body.preset == PREVIEW_PRESET:
+        plan = preview_plan(plan)
+    else:
+        approved = await db.exports.find_one(
+            preview_approval_query(plan, user["id"], body.approved_preview_id)
+        )
+        if not approved or not approved.get("storage_key"):
+            raise HTTPException(status_code=409, detail={"error": {
+                "code": "render.preview_required",
+                "message": "Review and approve a completed preview of this exact edit before exporting.",
+            }})
+        # Development/staging beta exports are free. Never release unpaid clean
+        # exports in production until server-side purchase entitlements exist.
+        if settings.ENVIRONMENT == "production":
+            raise HTTPException(status_code=503, detail={"error": {
+                "code": "render.paid_export_unavailable",
+                "message": "Final exports are not available in this deployment yet.",
+            }})
 
     # Repeated taps must not enqueue duplicate expensive renders for the exact
-    # same canonical timeline version.
+    # same canonical timeline version. Completed renders are reusable, too.
     existing = await db.exports.find_one(
         {
             "user_id": user["id"],
@@ -121,7 +144,7 @@ async def create_export(
             "sequence_id": plan.sequence_id,
             "project_state_version": plan.project_state_version,
             "preset": body.preset,
-            "status": {"$in": ["queued", "rendering"]},
+            "status": {"$in": ["queued", "rendering", "completed"]},
         },
         {"_id": 0},
         sort=[("created_at", -1)],
@@ -133,17 +156,7 @@ async def create_export(
     await enforce_daily_render_limit(user=user)
     now = utc_now()
     export_id = str(uuid.uuid4())
-    job = await job_service.enqueue(
-        user_id=user["id"],
-        project_id=project_id,
-        job_type=JobType.render_export,
-        payload={
-            "export_id": export_id,
-            "preset": body.preset,
-            "render_plan": plan.model_dump(mode="json"),
-        },
-        max_attempts=2,
-    )
+    job_id = str(uuid.uuid4())
     doc = {
         "id": export_id,
         "user_id": user["id"],
@@ -153,7 +166,8 @@ async def create_export(
         "status": "queued",
         "active": True,
         "preset": body.preset,
-        "job_id": job["id"],
+        "job_id": job_id,
+        "approved_preview_id": body.approved_preview_id,
         "storage_key": None,
         "duration_sec": None,
         "render_metadata": {},
@@ -165,16 +179,8 @@ async def create_export(
     try:
         await db.exports.insert_one(doc)
     except DuplicateKeyError:
-        # Another request won the active-export unique index after our initial
-        # read. Remove our still-unclaimed orphan job when possible and return
-        # the winning export instead of surfacing a 500.
-        await db.jobs.delete_one(
-            {
-                "id": job["id"],
-                "status": "queued",
-                "attempt": 0,
-            }
-        )
+        # A concurrent request reserved this version first; no orphan job
+        # has been enqueued by the losing request.
         existing = await db.exports.find_one(
             {
                 "user_id": user["id"],
@@ -182,7 +188,7 @@ async def create_export(
                 "sequence_id": plan.sequence_id,
                 "project_state_version": plan.project_state_version,
                 "preset": body.preset,
-                "status": {"$in": ["queued", "rendering"]},
+                "status": {"$in": ["queued", "rendering", "completed"]},
             },
             {"_id": 0},
             sort=[("created_at", -1)],
@@ -199,6 +205,19 @@ async def create_export(
                 }
             },
         )
+    try:
+        await job_service.enqueue(
+            user_id=user["id"], project_id=project_id,
+            job_type=JobType.render_export, job_id=job_id,
+            payload={"export_id": export_id, "preset": body.preset,
+                     "render_plan": plan.model_dump(mode="json")},
+            max_attempts=2,
+        )
+    except Exception:
+        await db.exports.update_one({"id": export_id}, {"$set": {
+            "status": "failed", "active": False, "updated_at": utc_now(),
+        }})
+        raise
     return _export_out(doc)
 
 

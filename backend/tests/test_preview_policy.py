@@ -1,0 +1,44 @@
+"""No-credit tests for draft resolution, identity, and actual encoded watermark."""
+from models.render_plan import RenderPlan
+from services.preview_policy import PREVIEW_PRESET, preview_approval_query, preview_plan, WATERMARK_FILTER
+
+
+def make_plan(width=1080, height=1920):
+    return RenderPlan(project_id="p", project_state_version=7, sequence_id="s",
+                      width=width, height=height, timebase_numerator=1000,
+                      timebase_denominator=1, duration_ticks=1000)
+
+
+def test_preview_dimensions_and_approval():
+    plan = make_plan()
+    draft = preview_plan(plan)
+    assert (draft.width, draft.height) == (480, 852)
+    assert plan.width == 1080 and plan.height == 1920
+    assert preview_plan(make_plan(320, 240)).width == 320
+    assert draft.duration_ticks == plan.duration_ticks
+    assert preview_approval_query(plan, "owner", "draft") == {
+        "id": "draft", "user_id": "owner", "project_id": "p",
+        "sequence_id": "s", "project_state_version": 7,
+        "preset": PREVIEW_PRESET, "status": "completed",
+    }
+
+
+def test_preview_watermark_is_burned_into_video(tmp_path):
+    import shutil
+    import subprocess
+    import pytest
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("ffmpeg not installed")
+    raw = tmp_path / "raw.mp4"
+    marked = tmp_path / "marked.mp4"
+    subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i",
+                    "color=c=black:s=480x852:d=1", "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p", str(raw)], check=True)
+    subprocess.run([ffmpeg, "-v", "error", "-i", str(raw), "-vf",
+                    WATERMARK_FILTER, "-c:v", "libx264", str(marked)], check=True)
+    def pixels(path):
+        return subprocess.check_output([ffmpeg, "-v", "error", "-i", str(path),
+                                        "-frames:v", "1", "-f", "rawvideo",
+                                        "-pix_fmt", "gray", "-"])
+    assert pixels(raw) != pixels(marked)

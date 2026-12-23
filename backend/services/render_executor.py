@@ -330,7 +330,7 @@ def _escape_filter_path(path: Path) -> str:
     return str(path).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
 
 
-def execute(plan: RenderPlan, output_path: Path) -> dict:
+def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> dict:
     """Render a deterministic timeline to H.264/AAC MP4."""
     visual_clips = [
         clip for clip in plan.clips if clip.track_kind in {"video", "overlay"}
@@ -673,6 +673,19 @@ def execute(plan: RenderPlan, output_path: Path) -> dict:
                 ]
             )
             pre_master = captioned
+
+        if preview:
+            # Burn the mark into the encoded pixels, after captions. It cannot
+            # be removed simply by hiding an overlay in the client.
+            from services.preview_policy import WATERMARK_FILTER
+            marked = root / "preview.mp4"
+            _run([
+                settings.FFMPEG_PATH, "-y", "-i", str(pre_master),
+                "-vf", WATERMARK_FILTER, "-c:v", "libx264", "-preset",
+                "veryfast", "-crf", "25", "-pix_fmt", "yuv420p",
+                "-c:a", "copy", "-movflags", "+faststart", str(marked),
+            ])
+            pre_master = marked
 
         if settings.AUDIO_MASTERING_ENABLED:
             try:
