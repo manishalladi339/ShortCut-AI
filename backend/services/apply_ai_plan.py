@@ -277,7 +277,11 @@ async def apply_plan(
         source_start = int(payload.get("source_start", 0))
         source_duration = int(payload["source_duration"])
         asset_duration_sec = float(asset.get("duration_sec") or 0.0)
-        if asset_duration_sec > 0:
+        if asset['kind'] == 'image':
+            tps = sequence['timebase']['numerator'] / sequence['timebase']['denominator']
+            if source_start != 0 or source_duration <= 0 or source_duration > round(60 * tps):
+                raise HTTPException(422, detail='Invalid still-image hold duration')
+        elif asset_duration_sec > 0:
             ticks_per_second = (
                 sequence["timebase"]["numerator"]
                 / sequence["timebase"]["denominator"]

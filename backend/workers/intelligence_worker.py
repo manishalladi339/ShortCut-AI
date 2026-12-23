@@ -19,7 +19,7 @@ from services.analysis_cache import AnalysisCache, analysis_signature
 from services.broll_planning import visual_text
 from services.beat_detection import estimate_beat_grid
 from services.embeddings import get_embedding_provider
-from services.frame_sampler import extract_frames
+from services.frame_sampler import extract_frames, extract_still_frame
 from services.scene_detection import detect_scenes
 from services.rhythm_detection import RhythmDetectionError, detect_rhythm_events
 from services.silence_detection import SilenceDetectionError, detect_silences
@@ -182,7 +182,7 @@ async def process_one() -> bool:
                 await _progress(job, 15)
                 silences, rhythm_events, beat_grid = [], [], None
                 transcript = {"text": "", "words": [], "segments": [], "provider": "no_speech"}
-                if has_audio_stream(source):
+                if asset['kind'] != 'image' and has_audio_stream(source):
                     extract_mono_16k(source, audio)
                     await _progress(job, 25)
                     if not is_digital_silence(audio):
@@ -205,6 +205,10 @@ async def process_one() -> bool:
                     frames = extract_frames(source, root / "frames", scenes=scenes, duration_sec=asset.get("duration_sec"), max_frames=settings.MAX_VISION_FRAMES)
                     if frames:
                         visual_observations = await cache.run('vision', lambda: get_vision_provider().analyze_frames(frames))
+                elif asset['kind'] == 'image':
+                    await _progress(job, 65)
+                    frames = extract_still_frame(source, root / 'frames')
+                    visual_observations = await cache.run('vision', lambda: get_vision_provider().analyze_frames(frames))
 
         words = _normalize_words(transcript.get("words") or [])
         segments = _normalize_segments(transcript.get("segments") or [])
@@ -212,6 +216,7 @@ async def process_one() -> bool:
         await _progress(job, 80)
         embedder = get_embedding_provider()
         semantic_vectors = await cache.run("semantic_vectors", lambda: embedder.embed([unit["text"] for unit in semantic_units])) if semantic_units else []
+        visual_observations = [item for item in visual_observations if visual_text(item)]
         visual_texts = [visual_text(item) for item in visual_observations]
         visual_vectors = await cache.run("visual_vectors", lambda: embedder.embed(visual_texts)) if visual_texts else []
 

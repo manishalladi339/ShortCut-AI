@@ -38,3 +38,11 @@ def test_visual_order_follows_import_time_not_random_asset_id():
     n = chronological_visual_narrative(c, assets)
     assert n["ordered_keys"] == ["z:0", "z:1", "a:0"]
     assert n["caption_suggestion"] == ""
+
+
+def test_still_image_is_grounded_in_a_single_observation():
+    assets = {"photo": {"kind":"image", "duration_sec":None}}
+    rows = build_visual_story_candidates([observation("photo", time=0)], assets, [1.0,0.0], min_clip_sec=2, max_clip_sec=5)
+    assert len(rows) == 1
+    assert rows[0]["start"] == 0 and rows[0]["end"] == 4
+    assert rows[0]["source_kind"] == "visual" and not rows[0]["speakers"]

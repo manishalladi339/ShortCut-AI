@@ -127,9 +127,16 @@ async def build_plan(
             "width": 1,
             "height": 1,
             "created_at": 1,
+            "storage_key": 1,
+            "size_bytes": 1,
         },
     ).to_list(len(asset_ids))
     assets = {asset["id"]: asset for asset in asset_docs}
+    if body.locale:
+        records = [r for r in records if r.get("asset_id") in assets and
+                   r.get("analysis_signature") == analysis_signature(assets[r["asset_id"]])]
+        if not records:
+            raise HTTPException(409, detail="Analyze your media with the current AI configuration first.")
     records_by_id = {record["id"]: record for record in records}
     visual_candidates = [
         candidate

@@ -1,6 +1,6 @@
 """Grounded visual candidates for footage without usable spoken transcript.
 
-Only real, analyzed video observations can become primary clips. Keep import order
+Only real, analyzed video or still-image observations can become primary clips. Keep import order
 for visual procedures (e.g. cooking); visual descriptions are never captions.
 """
 from __future__ import annotations
@@ -21,10 +21,17 @@ def build_visual_story_candidates(
     result = []
     for item in visual_candidates:
         asset = assets.get(item["asset_id"]) or {}
-        if asset.get("kind") != "video":
+        kind = asset.get("kind")
+        if kind not in {"video", "image"}:
             continue
-        duration = float(asset.get("duration_sec") or 0)
         time = float(item["time"])
+        if kind == "image":
+            if time != 0.0:
+                continue
+            # Display duration is a creative hold, not an invented source timestamp.
+            duration = min(max_clip_sec, max(4.0, min_clip_sec))
+        else:
+            duration = float(asset.get("duration_sec") or 0)
         text = str(item.get("description") or "").strip()
         if not text or not math.isfinite(duration) or not math.isfinite(time):
             continue

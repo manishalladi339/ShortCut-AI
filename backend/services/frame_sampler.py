@@ -112,3 +112,14 @@ def extract_frames(
                 }
             )
     return observations
+
+
+def extract_still_frame(source: Path, destination_dir: Path) -> list[dict]:
+    """Decode one owned still image to the JPEG format used by vision."""
+    destination_dir.mkdir(parents=True, exist_ok=True)
+    output = destination_dir / "still.jpg"
+    _run([settings.FFMPEG_PATH, "-y", "-i", str(source), "-frames:v", "1",
+          "-vf", "scale='min(960,iw)':-2", "-q:v", "3", str(output)])
+    if not output.is_file() or output.stat().st_size <= 0:
+        raise FrameSamplingError("Could not decode still image")
+    return [{"index": 0, "time": 0.0, "path": output}]
