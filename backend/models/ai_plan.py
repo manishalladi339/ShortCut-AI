@@ -5,6 +5,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 
+MAX_REPURPOSE_REELS = 10
+
+
 OutputLanguage = Literal["en", "hi", "te", "ta", "kn", "ml"]
 CaptionLanguage = Literal["original", "en", "hi", "te", "ta", "kn", "ml"]
 
@@ -123,7 +126,7 @@ class ApplyAIEditPlanRequest(BaseModel):
 class CreateAIEditPlanRequest(BaseModel):
     objective: str | None = Field(default=None, max_length=2000)
     reference_asset_id: str | None = Field(default=None, max_length=120)
-    reel_count: int = Field(default=1, ge=1, le=20)
+    reel_count: int = Field(default=1, ge=1, le=MAX_REPURPOSE_REELS)
     locale: Literal["en", "hi", "te", "ta", "kn", "ml"] | None = None
     output_languages: OutputLanguagePreferences = Field(default_factory=OutputLanguagePreferences)
     target_audience: str | None = Field(default=None, max_length=500)

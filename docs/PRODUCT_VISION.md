@@ -17,4 +17,4 @@ Creators can optionally upload a video they have rights to analyze, or reuse an 
 
 ### Long-video repurposing
 
-One original long video may produce multiple independently editable reels from distinct spoken highlights. Analyse the source once, rank grounded hook-led windows, review each protected preview and export approved reels individually. See [LONG_VIDEO_REPURPOSING.md](LONG_VIDEO_REPURPOSING.md).
+One original long video may produce up to 10 independently editable reels from distinct spoken highlights. Analyse the source once, rank grounded hook-led windows, review each protected preview and export approved reels individually. See [LONG_VIDEO_REPURPOSING.md](LONG_VIDEO_REPURPOSING.md).

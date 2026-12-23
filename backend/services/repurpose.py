@@ -20,6 +20,7 @@ from pymongo.errors import DuplicateKeyError
 from core.config import settings
 from core.security import utc_now
 from db.mongo import get_db
+from models.ai_plan import MAX_REPURPOSE_REELS
 from models.project_state import ProjectStateDocument, Sequence, Track, Clip, CaptionCue
 from services.analysis_cache import analysis_signature
 from services.ai_meter import reserve_call, record_response
@@ -258,8 +259,8 @@ async def translate_sequences(sequences,body,user_id,project_id):
 
 
 async def generate_repurpose_sequences(project,state,body,user_id):
-    if body.reel_count<2 or not 15<=body.target_duration_sec<=60:
-        raise fail("Request 2–20 reels, each approximately 15–60 seconds.")
+    if not 2<=body.reel_count<=MAX_REPURPOSE_REELS or not 15<=body.target_duration_sec<=60:
+        raise fail(f"Request 2–{MAX_REPURPOSE_REELS} reels, each approximately 15–60 seconds.")
     prefs=body.output_languages
     if prefs.voiceover_language or prefs.overlay_request or prefs.original_audio!="preserve" or prefs.caption_source=="narration" or prefs.caption_granularity=="word" or body.music_asset_id:
         raise fail("Batch repurposing currently preserves original speech with optional translated phrase captions. Narration, generated overlays and added music are not yet supported in batch mode.")

@@ -54,3 +54,24 @@ def test_distinct_selection_recovers_two_adjacent_reels_blocked_by_best_window()
     ]
     assert [r["id"] for r in select_distinct(candidates,{},1)]==["middle"]
     assert [r["id"] for r in select_distinct(candidates,{},2)]==["left","right"]
+
+
+@pytest.mark.parametrize("count", [1, 2, 10])
+def test_reel_count_within_beta_limit(count):
+    body = CreateAIEditPlanRequest(reel_count=count)
+    assert body.reel_count == count
+    interpreted = apply_brief(body, json.dumps({"objective": "Separate reels", "reel_count": count}))
+    assert interpreted.reel_count == count
+
+
+@pytest.mark.parametrize("count", [11, 20])
+def test_reel_count_above_beta_limit_rejected(count):
+    from fastapi import HTTPException
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        CreateAIEditPlanRequest(reel_count=count)
+    with pytest.raises(HTTPException) as error:
+        apply_brief(CreateAIEditPlanRequest(), json.dumps({"objective": "Separate reels", "reel_count": count}))
+    assert error.value.status_code == 422
+    assert error.value.detail["error"]["code"] == "repurpose.reel_limit"
