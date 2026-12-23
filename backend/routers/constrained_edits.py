@@ -280,6 +280,7 @@ async def apply_constrained_edit(
                 "user_id": user["id"],
                 "processing_status": "ready",
                 "kind": "video",
+                "purpose": {"$ne": "reference"},
             },
             {"_id": 0, "id": 1, "duration_sec": 1},
         ).to_list(len(replacement_asset_ids))

@@ -79,6 +79,7 @@ async def build_plan(
     user_id: str,
     state: dict,
     body: CreateAIEditPlanRequest,
+    reference_style: dict | None = None,
 ) -> dict:
     db = get_db()
     creator_memory = await get_creator_memory(user_id=user_id)
@@ -114,6 +115,12 @@ async def build_plan(
         or f"Create a strong {project.get('content_type', 'short-form')} edit"
     )
     query_vector = (await get_embedding_provider().embed([objective]))[0]
+    # Style is not a semantic search query: retrieve original footage by the
+    # user's own subject, then pass only safe style hints to the director.
+    narrative_objective = objective
+    if reference_style:
+        from services.reference_style import director_hint
+        narrative_objective += "\n" + director_hint(reference_style)
 
     asset_ids = [record["asset_id"] for record in records]
     asset_docs = await db.assets.find(
@@ -233,6 +240,10 @@ async def build_plan(
 
     visual_only = not candidates and not body.include_speakers and not body.exclude_speakers
     if visual_only:
+        if reference_style:
+            from services.reference_style import visual_pacing
+            min_clip, max_clip, max_clips = visual_pacing(body, reference_style)
+            body = body.model_copy(update={"min_clip_sec": min_clip, "max_clip_sec": max_clip, "max_clips": max_clips})
         candidates = build_visual_story_candidates(
             visual_candidates, assets, query_vector,
             min_clip_sec=body.min_clip_sec, max_clip_sec=body.max_clip_sec,
@@ -273,7 +284,7 @@ async def build_plan(
     narrative = (
         chronological_visual_narrative(chosen, assets)
         if visual_only and narrative_is_deterministic() else await structure_narrative(
-            objective=objective,
+            objective=narrative_objective,
             project=project,
             candidates=chosen,
             target_audience=body.target_audience,

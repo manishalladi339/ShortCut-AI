@@ -442,6 +442,11 @@ async def replace_project_state(
         created_at=current["created_at"],
         updated_at=now,
     ).model_dump()
+    clip_ids = {clip["asset_id"] for sequence in candidate["sequences"]
+                for track in sequence["tracks"] for clip in track["clips"]}
+    if clip_ids and await db.assets.find_one({"id": {"$in": list(clip_ids)}, "user_id": user["id"],
+                                             "purpose": "reference"}, {"_id": 1}):
+        raise _error("edit.reference_only", "Reference video cannot be added to a timeline")
 
     result = await db.project_states.replace_one(
         {

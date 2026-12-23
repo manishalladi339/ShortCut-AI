@@ -434,6 +434,11 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                     f"scale=w='iw*({scale_expr})':h='ih*({scale_expr})':eval=frame,"
                     "format=rgba,"
                 )
+                # Fixed presets only; no provider-generated FFmpeg syntax.
+                from services.reference_style import COLOR_FILTERS
+                grade = COLOR_FILTERS.get(str(clip.metadata.get("reference_color_grade", "natural")))
+                if grade:
+                    visual_filter += grade + ","
                 if abs(rotation) > 0.000001:
                     visual_filter += (
                         f"rotate={rotation_radians:.10f}:"

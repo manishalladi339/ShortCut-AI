@@ -203,6 +203,7 @@ async def build_semantic_broll_replacements(
             "id": {"$in": asset_ids},
             "user_id": user_id,
             "processing_status": "ready",
+            "purpose": {"$ne": "reference"},
             "kind": "video",
         },
         {"_id": 0, "id": 1, "duration_sec": 1, "kind": 1},

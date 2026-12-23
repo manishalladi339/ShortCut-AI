@@ -14,6 +14,7 @@ from db.mongo import get_db
 from models.ai_plan import AIEditPlanOut, ApplyAIEditPlanRequest, CreateAIEditPlanRequest
 from models.project_state import ProjectStateOut
 from services.ai_edit_planner import build_plan
+from services.reference_style import load_reference_style, apply_reference_style
 from services.output_languages import prepare_output_languages
 from services.creator_memory import refresh_creator_memory
 from services.apply_ai_plan import apply_plan
@@ -82,8 +83,14 @@ async def create_ai_edit_plan(
                 {"_id": 0, "filename": 1, "kind": 1, "duration_sec": 1},
             ).to_list(12)
             body = await interpret_creation(body, sources)
-        plan = await build_plan(project=project, user_id=user["id"], state=state, body=body)
+        reference = await load_reference_style(user["id"], body.reference_asset_id) if body.reference_asset_id else None
+        if reference:
+            plan = await build_plan(project=project, user_id=user["id"], state=state, body=body, reference_style=reference)
+        else:
+            plan = await build_plan(project=project, user_id=user["id"], state=state, body=body)
         await prepare_output_languages(plan, state, body.output_languages, include_captions=body.include_captions)
+        if reference:
+            apply_reference_style(plan, reference, body.objective or "")
     apply_music_ducking_policy(plan, body)
     plan["evaluation"] = evaluate_plan(plan)
     await db.ai_edit_plans.insert_one(plan.copy())
