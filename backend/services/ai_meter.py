@@ -78,8 +78,8 @@ async def reserve_call(kind: str, model: str, cents: int):
 
 
 def estimated_cost_usd(model: str, usage: dict, audio_seconds: float | None = None):
-    if model == "whisper-1" and audio_seconds is not None:
-        return math.ceil(audio_seconds) / 60 * 0.006
+    if model in {"whisper-1", "gpt-transcribe"} and audio_seconds is not None:
+        return math.ceil(audio_seconds) / 60 * (0.006 if model == "whisper-1" else 0.0045)
     if model == "gpt-6.1-terra":
         i = usage.get("prompt_tokens", usage.get("input_tokens"))
         o = usage.get("completion_tokens", usage.get("output_tokens"))

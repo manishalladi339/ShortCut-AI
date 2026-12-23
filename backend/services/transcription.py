@@ -10,6 +10,7 @@ from core.config import settings
 from services.ai_meter import reserve_call, record_response
 import math
 import wave
+import io
 
 
 class TranscriptionError(RuntimeError):
@@ -17,11 +18,11 @@ class TranscriptionError(RuntimeError):
 
 
 class TranscriptionProvider(Protocol):
-    async def transcribe(self, audio_path: Path) -> dict: ...
+    async def transcribe(self, audio_path: Path, *, cache=None, silences=None) -> dict: ...
 
 
 class OpenAITranscriptionProvider:
-    async def transcribe(self, audio_path: Path) -> dict:
+    async def transcribe(self, audio_path: Path, *, cache=None, silences=None) -> dict:
         if not settings.OPENAI_API_KEY:
             raise TranscriptionError("OPENAI_API_KEY is required for transcription")
 
@@ -82,13 +83,96 @@ class OpenAITranscriptionProvider:
             "segments": segments,
             "speakers": speakers,
             "diarized": diarize,
+            "timing_quality": "provider_timestamps",
             "provider": "openai-compatible",
             "model": settings.TRANSCRIPTION_MODEL,
         }
 
 
+def chunk_ranges(frame_count: int, rate: int, silences: list[dict] | None = None) -> list[tuple[int, int]]:
+    """Prefer real silence boundaries; otherwise bound chunks by source PCM frames.
+
+    Ranges are actual audio windows, never claimed as precise spoken-word timings.
+    """
+    if frame_count <= 0 or rate <= 0:
+        return []
+    boundaries = sorted({round((float(s["start"]) + float(s["end"])) * rate / 2)
+                         for s in silences or [] if float(s["end"]) > float(s["start"])})
+    result = []
+    cursor = 0
+    while cursor < frame_count:
+        remaining = frame_count - cursor
+        if remaining <= 14 * rate:
+            end = frame_count
+        else:
+            target = cursor + 10 * rate
+            options = [b for b in boundaries if cursor + 6 * rate <= b <= cursor + 14 * rate]
+            end = min(options, key=lambda b: abs(b - target)) if options else target
+        result.append((cursor, end))
+        cursor = end
+    return result
+
+
+class GPTTranscribeProvider:
+    """Opt-in supported model with source-window-aligned, not word-level, captions."""
+    async def transcribe(self, audio_path: Path, *, cache=None, silences=None) -> dict:
+        if not settings.OPENAI_API_KEY:
+            raise TranscriptionError("OPENAI_API_KEY is required for transcription")
+        segments, language_codes = [], []
+        with wave.open(str(audio_path), "rb") as source:
+            rate, count = source.getframerate(), source.getnframes()
+            if count / max(rate, 1) > settings.AI_BETA_MAX_AUDIO_SEC:
+                raise TranscriptionError("Beta audio exceeds the per-asset analysis limit.")
+            ranges = chunk_ranges(count, rate, silences)
+            for index, (start, end) in enumerate(ranges):
+                source.setpos(start)
+                audio = source.readframes(end - start)
+                buffer = io.BytesIO()
+                with wave.open(buffer, "wb") as output:
+                    output.setnchannels(source.getnchannels())
+                    output.setsampwidth(source.getsampwidth())
+                    output.setframerate(rate)
+                    output.writeframes(audio)
+                seconds = (end - start) / rate
+
+                async def send_chunk():
+                    ticket = await reserve_call("transcription_chunk", "gpt-transcribe", max(1, math.ceil(seconds / 60)))
+                    try:
+                        async with httpx.AsyncClient(timeout=settings.AI_PLANNER_TIMEOUT_SEC) as client:
+                            response = await client.post(
+                                f"{settings.OPENAI_API_BASE.rstrip('/')}/audio/transcriptions",
+                                headers={"Authorization": f"Bearer {settings.OPENAI_API_KEY}"},
+                                data={"model": "gpt-transcribe", "response_format": "json"},
+                                files={"file": ("chunk.wav", buffer.getvalue(), "audio/wav")},
+                            )
+                    except httpx.HTTPError as exc:
+                        raise TranscriptionError(str(exc)) from exc
+                    await record_response(ticket, response, model="gpt-transcribe", audio_seconds=seconds)
+                    if not response.is_success:
+                        raise TranscriptionError(f"Transcription failed ({response.status_code})")
+                    payload = response.json()
+                    if not isinstance(payload.get("text"), str):
+                        raise TranscriptionError("Transcription response has no text")
+                    return {"text": payload["text"], "languages": payload.get("languages") or []}
+
+                chunk = await cache.run(f"transcription_chunk_{index}", send_chunk) if cache else await send_chunk()
+                text = chunk["text"].strip()
+                if text:
+                    segments.append({"start": start / rate, "end": end / rate, "text": text})
+                for language in chunk.get("languages") or []:
+                    if isinstance(language, dict) and isinstance(language.get("code"), str):
+                        language_codes.append(language["code"])
+        return {"text": " ".join(s["text"] for s in segments),
+                "language": language_codes[0] if language_codes else None,
+                "words": [], "segments": segments, "speakers": [], "diarized": False,
+                "provider": "openai-compatible", "model": "gpt-transcribe",
+                "timing_quality": "chunk_aligned"}
+
+
 def get_transcription_provider() -> TranscriptionProvider:
     provider = settings.TRANSCRIPTION_PROVIDER.lower()
     if provider == "openai":
+        if settings.TRANSCRIPTION_MODEL == "gpt-transcribe":
+            return GPTTranscribeProvider()
         return OpenAITranscriptionProvider()
     raise TranscriptionError(f"unsupported transcription provider: {provider}")

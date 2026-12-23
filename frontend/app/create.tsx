@@ -34,6 +34,7 @@ export default function CreateVideo() {
   const [proposal,setProposal]=useState<ConstrainedEditProposal|null>(null);
   const [phase,setPhase]=useState<CopyKey|null>(null); const [error,setError]=useState("");
   const [clarification,setClarification]=useState<{kind:"create"|"change",question:string}|null>(null);
+  const [answer,setAnswer]=useState("");
   const [result,setResult]=useState<ExportArtifact|null>(null); const [state,setState]=useState<ProjectState|null>(null);
   const [undoVersion,setUndoVersion]=useState<number|null>(null);
   const [loading,setLoading]=useState(Boolean(params.id));
@@ -65,16 +66,17 @@ export default function CreateVideo() {
     if(done.status!=="completed"||!done.download_url)throw new Error("Video completed without a download URL.");
     setResult(done);
   }
-  async function create(mode:"ai"|"basic"|"render"){
+  async function create(mode:"ai"|"basic"|"render", briefOverride?:string){
+    const brief=briefOverride??idea;
     if(busy||inFlight.current)return;
     inFlight.current=true;
-    setError("");setProposal(null);setClarification(null);setPhase("upload");
+    setError("");setProposal(null);setClarification(null);setAnswer("");setPhase("upload");
     let projectId=id;
     try {
       if(!projectId){
         if(!picked.length)throw new Error(t("needMedia"));
         if(mode==="basic"&&!picked.some(x=>x.kind==="video"))throw new Error(t("needVideo"));
-        const p=await projectsApi.create({title:t("draft")+" "+new Date().toLocaleDateString(),content_type:"vlog",creation_mode:"create_for_me",prompt:idea.trim()||undefined});
+        const p=await projectsApi.create({title:t("draft")+" "+new Date().toLocaleDateString(),content_type:"vlog",creation_mode:"create_for_me",prompt:brief.trim()||undefined});
         projectId=p.id;setId(p.id);
       }
       for(const file of picked){
@@ -119,7 +121,7 @@ export default function CreateVideo() {
           if(existing?.status!=="completed"){const job=await intelligenceApi.analyze(a.id);await waitJob(job.job_id);}
         }
         setPhase("plan");
-        const plan=await aiPlansApi.create(projectId,{objective:idea.trim()||undefined,locale:locale??undefined,director_mode:visuals.length>2?"multi_asset":"standard",target_duration_sec:45,max_clips:12,include_captions:true,remove_dead_air:true,smart_reframe:true,music_ducking:true});
+        const plan=await aiPlansApi.create(projectId,{objective:brief.trim()||undefined,locale:locale??undefined,director_mode:visuals.length>2?"multi_asset":"standard",target_duration_sec:45,max_clips:12,include_captions:true,remove_dead_air:true,smart_reframe:true,music_ducking:true});
         // The user's Create action authorizes initial draft only. Never replace an existing timeline.
         s=await aiPlansApi.apply(projectId,plan.id,{expected_version:plan.project_state_version,replace_existing_video_clips:false});
         setState(s);
@@ -127,10 +129,19 @@ export default function CreateVideo() {
       await render(projectId,s);
     } catch(e){if((e as {code?:string})?.code==="ai.clarification_required")setClarification({kind:"create",question:message(e)});else setError(message(e)); if(projectId)void assetsApi.list({project_id:projectId,limit:100}).then(r=>setAssets(r.items)).catch(()=>{});} finally{inFlight.current=false;setPhase(null);}
   }
-  async function prepareChange(){
-    if(!id||!change.trim()||busy)return;
-    setError("");setClarification(null);setPhase("plan");setProposal(null);
-    try{setProposal(await constrainedEditsApi.create(id,{instruction:change.trim(),locale:locale??undefined}));}catch(e){if((e as {code?:string})?.code==="ai.clarification_required")setClarification({kind:"change",question:message(e)});else setError(message(e));}finally{setPhase(null);}
+  async function prepareChange(override?:string){
+    const request=override??change;
+    if(!id||!request.trim()||busy)return;
+    setError("");setClarification(null);setAnswer("");setPhase("plan");setProposal(null);
+    try{setProposal(await constrainedEditsApi.create(id,{instruction:request.trim(),locale:locale??undefined}));}catch(e){if((e as {code?:string})?.code==="ai.clarification_required")setClarification({kind:"change",question:message(e)});else setError(message(e));}finally{setPhase(null);}
+  }
+  async function answerQuestion(){
+    if(!clarification||!answer.trim()||busy)return;
+    const original=clarification.kind==="create"?idea:change;
+    const combined=original+"\n"+clarification.question+"\n"+answer.trim();
+    if(combined.length>(clarification.kind==="create"?1800:1200)){setError(t("replyTooLong"));return;}
+    if(clarification.kind==="create"){setIdea(combined);await create("ai",combined);}
+    else{setChange(combined);await prepareChange(combined);}
   }
   async function applyChange(){
     if(!id||!proposal||busy)return;
@@ -159,7 +170,7 @@ export default function CreateVideo() {
         {assets.map(a=><View key={a.id} style={{flexDirection:"row",alignItems:"center",gap:12}}><Text style={{flex:1,color:colors.textMedium}}>{a.processing_status==="ready"?"✓":"·"} {a.filename}</Text><Pressable disabled={busy} onPress={async()=>{try{await assetsApi.remove(a.id);setAssets(old=>old.filter(x=>x.id!==a.id));}catch(e){setError(message(e));}}}><Text style={{color:colors.aiAccent}}>{t("remove")}</Text></Pressable></View>)}
         <Text style={[typography.bodyMed,{color:colors.textHigh}]}>{t("idea")}</Text>
         <TextInput testID="create-idea" value={idea} onChangeText={setIdea} editable={!busy} multiline maxLength={1800} placeholder={t("placeholder")} placeholderTextColor={colors.textLow} style={{color:colors.textHigh,backgroundColor:colors.surface1,padding:16,borderRadius:14,minHeight:100,fontSize:17,textAlignVertical:"top"}}/>
-        {clarification?.kind==="create"&&<View style={{padding:14,borderRadius:12,backgroundColor:colors.surface1,gap:6}}><Text style={{color:colors.textHigh,fontSize:16}}>{clarification.question}</Text><Text style={{color:colors.textMedium}}>{t("idea")}</Text></View>}
+        {clarification?.kind==="create"&&<View style={{padding:14,borderRadius:12,backgroundColor:colors.surface1,gap:6}}><Text style={{color:colors.textHigh,fontSize:16}}>{clarification.question}</Text><TextInput value={answer} onChangeText={setAnswer} editable={!busy} placeholder={t("answer")} placeholderTextColor={colors.textLow} style={{color:colors.textHigh,padding:12,fontSize:16,borderRadius:8,backgroundColor:colors.bg}}/><Button label={t("reply")} disabled={busy||!answer.trim()} onPress={()=>void answerQuestion()}/></View>}
         <Button testID="create-ai-button" label={t("automatic")} disabled={busy} onPress={()=>create("ai")}/>
         <Button testID="create-basic-button" label={t("basic")} variant="secondary" disabled={busy} onPress={()=>create("basic")}/>
         <Text style={{color:colors.textMedium}}>{t("basicHelp")}</Text>
@@ -177,8 +188,8 @@ export default function CreateVideo() {
       {hasEdit&&<>
         <Text style={[typography.h3,{color:colors.textHigh}]}>{t("change")}</Text>
         <TextInput value={change} onChangeText={setChange} editable={!busy} placeholder={t("change")} placeholderTextColor={colors.textLow} style={{backgroundColor:colors.surface1,color:colors.textHigh,padding:16,borderRadius:12,fontSize:17}}/>
-        {clarification?.kind==="change"&&<View style={{padding:14,borderRadius:12,backgroundColor:colors.surface1}}><Text style={{color:colors.textHigh,fontSize:16}}>{clarification.question}</Text></View>}
-        <Button label={t("proposal")} variant="secondary" disabled={busy||!change.trim()} onPress={prepareChange}/>
+        {clarification?.kind==="change"&&<View style={{padding:14,borderRadius:12,backgroundColor:colors.surface1}}><Text style={{color:colors.textHigh,fontSize:16}}>{clarification.question}</Text><TextInput value={answer} onChangeText={setAnswer} editable={!busy} placeholder={t("answer")} placeholderTextColor={colors.textLow} style={{color:colors.textHigh,padding:12,fontSize:16,borderRadius:8,backgroundColor:colors.bg}}/><Button label={t("reply")} disabled={busy||!answer.trim()} onPress={()=>void answerQuestion()}/></View>}
+        <Button label={t("proposal")} variant="secondary" disabled={busy||!change.trim()} onPress={()=>void prepareChange()}/>
         {proposal&&<View style={{gap:10,padding:14,backgroundColor:colors.surface1,borderRadius:12}}>{proposal.localized_interpretation&&<Text style={{color:colors.textHigh,fontSize:16}}>{proposal.localized_interpretation}</Text>}<Text style={{color:colors.textMedium}}>{proposal.summary}</Text><Button label={t("apply")} disabled={busy||!proposal.operations.length} onPress={applyChange}/></View>}
         {undoVersion!==null&&<Button label={t("undo")} variant="secondary" disabled={busy} onPress={undo}/>}
       </>}

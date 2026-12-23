@@ -196,7 +196,7 @@ async def process_one() -> bool:
                             logger.warning("rhythm detection skipped: %s", exc)
                         beat_grid = estimate_beat_grid([event["time"] for event in rhythm_events])
                         await _progress(job, 40)
-                        transcript = await cache.run('transcript', lambda: get_transcription_provider().transcribe(audio))
+                        transcript = await cache.run('transcript', lambda: get_transcription_provider().transcribe(audio, cache=cache, silences=silences))
                 scenes, visual_observations = [], []
                 if asset["kind"] == "video":
                     await _progress(job, 55)
@@ -227,6 +227,7 @@ async def process_one() -> bool:
             "scenes": scenes, "silences": silences, "rhythm_events": rhythm_events, "beat_grid": beat_grid, "visual_observations": visual_observations, "visual_vectors": visual_vectors,
             "semantic_units": semantic_units, "semantic_vectors": semantic_vectors, "embedding_model": settings.EMBEDDING_MODEL,
             "provider": transcript.get("provider"), "model": transcript.get("model"),
+            "timing_quality": transcript.get("timing_quality", "no_speech"),
         }
         await _progress(job, 95)
         now = utc_now()

@@ -90,6 +90,7 @@ class MediaIntelligenceOut(BaseModel):
     segments: list[TranscriptSegment] = Field(default_factory=list)
     speakers: list[str] = Field(default_factory=list)
     diarized: bool = False
+    timing_quality: str | None = None
     scenes: list[SceneBoundary] = Field(default_factory=list)
     silences: list[SilenceInterval] = Field(default_factory=list)
     rhythm_events: list[RhythmEvent] = Field(default_factory=list)
