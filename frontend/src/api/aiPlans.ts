@@ -82,6 +82,8 @@ export interface AIEditPlan {
 export type OutputLanguage = "en" | "hi" | "te" | "ta" | "kn" | "ml";
 export interface OutputLanguagePreferences {
   caption_language?: OutputLanguage | "original";
+  caption_source?: "auto" | "source" | "narration";
+  caption_granularity?: "phrase" | "word";
   overlay_language?: OutputLanguage | null;
   overlay_request?: string | null;
   voiceover_language?: OutputLanguage | null;

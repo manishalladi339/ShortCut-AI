@@ -101,6 +101,14 @@ async def localized_copy(*, user_id: str, project_id: str, payload: dict) -> dic
                 return {**verify_copy_languages(validate_copy(json.dumps(row["output_copy"]), count, wants_overlay, wants_voiceover), payload), "key": key}
             except (TypeError, ValueError):
                 pass
+    row = await db.ai_edit_plans.find_one(
+        {"user_id": user_id, "project_id": project_id, "narration_caption_copy_key": key},
+        {"_id": 0, "narration_caption_copy": 1})
+    if row and row.get("narration_caption_copy"):
+        try:
+            return {**verify_copy_languages(validate_copy(json.dumps(row["narration_caption_copy"]), count, wants_overlay, wants_voiceover), payload), "key": key}
+        except (TypeError, ValueError):
+            pass
     if not settings.OPENAI_API_KEY:
         raise _error("Output-language generation needs a configured AI provider.", 503)
     model = settings.NARRATIVE_MODEL
@@ -149,13 +157,25 @@ def _sequence(state: dict):
     return next(s for s in state["sequences"] if s["id"] == state["active_sequence_id"])
 
 
-async def prepare_output_languages(plan: dict, state: dict, prefs: OutputLanguagePreferences):
+async def prepare_output_languages(plan: dict, state: dict, prefs: OutputLanguagePreferences, *, include_captions: bool = True):
     plan["output_languages"] = prefs.model_dump()
     ops = plan["operations"]
     captions = [op for op in ops if op["operation"] == "add_caption"]
-    translate = prefs.caption_language != "original" and bool(captions)
-    if prefs.caption_language != "original" and not captions:
+    narration_captions = include_captions and (prefs.caption_source == "narration" or
+                         (prefs.caption_source == "auto" and bool(prefs.voiceover_language)))
+    if narration_captions and not prefs.voiceover_language:
+        raise _error("Narration subtitles require a generated voiceover.")
+    if include_captions and prefs.caption_granularity == "word":
+        if not narration_captions or prefs.caption_language not in {"original", prefs.voiceover_language}:
+            raise _error("Word-by-word subtitles require narration in the same language. Translated subtitles use phrases.")
+    translate = include_captions and not narration_captions and prefs.caption_language != "original" and bool(captions)
+    if include_captions and not narration_captions and prefs.caption_language != "original" and not captions:
         raise _error("No spoken captions are available to translate. Request on-screen text instead, or use footage with speech.")
+    if narration_captions:
+        from services.narration_alignment import ensure_alignment_available
+        ensure_alignment_available()
+        # Remove source captions before adding actual narration-timed cues.
+        ops[:] = [op for op in ops if op["operation"] != "add_caption"]
     if prefs.overlay_request and not prefs.overlay_language:
         raise _error("Which language should the on-screen text use?")
     sequence = _sequence(state)
@@ -201,7 +221,10 @@ async def prepare_output_languages(plan: dict, state: dict, prefs: OutputLanguag
                                               "preset": "social", "output_language": prefs.overlay_language}}})
     if prefs.voiceover_language:
         from services.voiceover import add_voiceover_to_plan
-        await add_voiceover_to_plan(plan, sequence, prefs, end, tps)
+        asset, clip_payload = await add_voiceover_to_plan(plan, sequence, prefs, end, tps)
+        if narration_captions:
+            from services.narration_alignment import prepare_narration_captions
+            await prepare_narration_captions(plan, sequence, prefs, asset, clip_payload, tps)
     if prefs.original_audio != "preserve":
         for op in ops:
             if op["operation"] == "add_clip":

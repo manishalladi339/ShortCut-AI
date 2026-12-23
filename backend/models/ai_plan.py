@@ -12,6 +12,8 @@ CaptionLanguage = Literal["original", "en", "hi", "te", "ta", "kn", "ml"]
 class OutputLanguagePreferences(BaseModel):
     """Video content languages are deliberately independent of the UI locale."""
     caption_language: CaptionLanguage = "original"
+    caption_source: Literal["auto", "source", "narration"] = "auto"
+    caption_granularity: Literal["phrase", "word"] = "phrase"
     overlay_language: OutputLanguage | None = None
     overlay_request: str | None = Field(default=None, max_length=500)
     voiceover_language: OutputLanguage | None = None

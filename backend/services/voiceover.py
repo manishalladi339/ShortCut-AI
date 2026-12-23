@@ -206,15 +206,16 @@ async def add_voiceover_to_plan(plan, sequence, prefs, total_ticks, tps):
         source, duration, speed = timing(asset["duration_sec"], total_ticks, tps)
     except ValueError as exc:
         raise _error(str(exc)) from exc
-    plan["operations"].append({
-        "operation": "add_voiceover",
-        "reason": "AI-generated narration in the requested output language",
-        "payload": {"sequence_id": sequence["id"], "track_id": track["id"],
+    clip_payload = {"sequence_id": sequence["id"], "track_id": track["id"],
                     "asset_id": asset["id"], "timeline_start": 0, "duration": duration,
                     "source_start": 0, "source_duration": source,
                     "volume": 1.0, "playback_rate": speed,
                     "metadata": {"ai_plan": True, "voiceover": True, "speech_source": True,
-                                 "output_language": prefs.voiceover_language, "ai_generated": True}},
+                                 "output_language": prefs.voiceover_language, "ai_generated": True}}
+    plan["operations"].append({
+        "operation": "add_voiceover",
+        "reason": "AI-generated narration in the requested output language",
+        "payload": clip_payload,
     })
     plan["operations"].append({
         "operation": "add_caption", "reason": "Disclose synthetic voiceover to viewers",
@@ -224,3 +225,5 @@ async def add_voiceover_to_plan(plan, sequence, prefs, total_ticks, tps):
                               "preset": "minimal", "size_scale": .75,
                               "output_language": prefs.voiceover_language}},
     })
+
+    return asset, clip_payload

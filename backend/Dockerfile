@@ -14,7 +14,10 @@ RUN apt-get update \
 WORKDIR /app
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+ARG INSTALL_NARRATION_ALIGNMENT=false
+RUN pip install --no-cache-dir -r requirements.txt \
+    && if [ "$INSTALL_NARRATION_ALIGNMENT" = "true" ]; then pip install --no-cache-dir "faster-whisper>=1.2,<2"; fi \
+    && mkdir -p /data/model-cache && chown -R shortcut:shortcut /data/model-cache
 
 COPY --chown=shortcut:shortcut . .
 

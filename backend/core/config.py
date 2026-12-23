@@ -144,6 +144,9 @@ class Settings:
     NARRATIVE_PROVIDER: str = os.environ.get("NARRATIVE_PROVIDER", "deterministic")
     NARRATIVE_MODEL: str = os.environ.get("NARRATIVE_MODEL", "gpt-6.1-terra")
     AI_PLANNER_TIMEOUT_SEC: int = int(os.environ.get("AI_PLANNER_TIMEOUT_SEC", "120"))
+    NARRATION_ALIGNMENT_MODEL: str = os.environ.get("NARRATION_ALIGNMENT_MODEL", "small")
+    NARRATION_ALIGNMENT_CPU_THREADS: int = int(os.environ.get("NARRATION_ALIGNMENT_CPU_THREADS", "4"))
+    NARRATION_ALIGNMENT_LOCAL_FILES_ONLY: bool = os.environ.get("NARRATION_ALIGNMENT_LOCAL_FILES_ONLY", "false").lower() == "true"
     VOICEOVER_ENABLED: bool = os.environ.get("VOICEOVER_ENABLED", "false").lower() == "true"
     VOICEOVER_MODEL: str = os.environ.get("VOICEOVER_MODEL", "gpt-realtime-2.1-mini")
     VOICEOVER_VOICE: str = os.environ.get("VOICEOVER_VOICE", "marin")

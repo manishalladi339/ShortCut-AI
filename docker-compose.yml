@@ -13,6 +13,8 @@ services:
   api:
     build:
       context: ./backend
+      args:
+        INSTALL_NARRATION_ALIGNMENT: ${INSTALL_NARRATION_ALIGNMENT:-false}
     restart: unless-stopped
     environment: &backend-env
       MONGO_URL: mongodb://mongo:27017
@@ -41,6 +43,10 @@ services:
       EDIT_INTENT_MODEL: ${EDIT_INTENT_MODEL:-}
       NARRATIVE_PROVIDER: ${NARRATIVE_PROVIDER:-auto}
       NARRATIVE_MODEL: ${NARRATIVE_MODEL:-gpt-6.1-terra}
+      NARRATION_ALIGNMENT_MODEL: ${NARRATION_ALIGNMENT_MODEL:-small}
+      NARRATION_ALIGNMENT_CPU_THREADS: ${NARRATION_ALIGNMENT_CPU_THREADS:-4}
+      NARRATION_ALIGNMENT_LOCAL_FILES_ONLY: ${NARRATION_ALIGNMENT_LOCAL_FILES_ONLY:-false}
+      HF_HOME: /data/model-cache
       VOICEOVER_ENABLED: ${VOICEOVER_ENABLED:-false}
       VOICEOVER_MODEL: ${VOICEOVER_MODEL:-gpt-realtime-2.1-mini}
       VOICEOVER_VOICE: ${VOICEOVER_VOICE:-marin}
@@ -50,6 +56,7 @@ services:
       - "8001:8001"
     volumes:
       - shortcut-storage:/data/storage
+      - shortcut-model-cache:/data/model-cache
     depends_on:
       mongo:
         condition: service_healthy
@@ -93,3 +100,4 @@ services:
 volumes:
   shortcut-mongo:
   shortcut-storage:
+  shortcut-model-cache:

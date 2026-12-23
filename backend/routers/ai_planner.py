@@ -83,7 +83,7 @@ async def create_ai_edit_plan(
             ).to_list(12)
             body = await interpret_creation(body, sources)
         plan = await build_plan(project=project, user_id=user["id"], state=state, body=body)
-        await prepare_output_languages(plan, state, body.output_languages)
+        await prepare_output_languages(plan, state, body.output_languages, include_captions=body.include_captions)
     apply_music_ducking_policy(plan, body)
     plan["evaluation"] = evaluate_plan(plan)
     await db.ai_edit_plans.insert_one(plan.copy())
