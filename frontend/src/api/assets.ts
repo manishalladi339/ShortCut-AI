@@ -66,6 +66,7 @@ export const assetsApi = {
       tag?: string;
       limit?: number;
       include_references?: boolean;
+      reference_only?: boolean;
     } = {},
   ) => {
     const qs = new URLSearchParams();
@@ -74,6 +75,7 @@ export const assetsApi = {
     if (opts.q) qs.set("q", opts.q);
     if (opts.tag) qs.set("tag", opts.tag);
     if (opts.include_references) qs.set("include_references", "true");
+    if (opts.reference_only) qs.set("reference_only", "true");
     if (opts.limit) qs.set("limit", String(Math.max(1, Math.min(100, opts.limit))));
     const s = qs.toString();
     return api<AssetListResp>(`/assets${s ? `?${s}` : ""}`);

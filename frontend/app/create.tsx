@@ -33,6 +33,7 @@ export default function CreateVideo() {
   const [reference,setReference]=useState<Picked|null>(null);
   const [referenceId,setReferenceId]=useState<string|null>(null);
   const [referenceRights,setReferenceRights]=useState(false);
+  const [savedReferences,setSavedReferences]=useState<Asset[]>([]);
   const [idea,setIdea]=useState(""); const [change,setChange]=useState("");
   const [proposal,setProposal]=useState<ConstrainedEditProposal|null>(null);
   const [phase,setPhase]=useState<CopyKey|null>(null); const [error,setError]=useState("");
@@ -47,6 +48,10 @@ export default function CreateVideo() {
     void Promise.all([assetsApi.list({project_id:projectId,limit:100,include_references:true}),projectStateApi.get(projectId),exportsApi.list(projectId),projectsApi.get(projectId)]).then(([a,s,e,p])=>{if(live){setAssets(a.items);setReferenceId(a.items.find(x=>x.purpose==="reference"&&x.upload_status==="uploaded")?.id??null);setState(s);setIdea(p.prompt??"");setResult(e.find(x=>x.status==="completed"&&(x.preview_url||x.download_url)&&x.project_state_version===s.version)??null);}}).catch(e=>{if(live)setError(message(e));}).finally(()=>{if(live)setLoading(false);});
     return()=>{live=false;};
   },[params.id,user]);
+  useEffect(()=>{if(!user)return;let live=true;
+    void assetsApi.list({reference_only:true,limit:100}).then(r=>{if(live)setSavedReferences(r.items.filter(a=>a.processing_status==="ready"));}).catch(()=>{});
+    return()=>{live=false;};
+  },[user]);
   async function choose() {
     try {
       setError("");
@@ -84,7 +89,7 @@ export default function CreateVideo() {
       if(asset.processing_job_id)await waitJob(asset.processing_job_id);
       const ready=await assetsApi.get(ticket.asset_id);
       if(ready.processing_status!=="ready")throw new Error(t("referenceSize"));
-      setReference(null);setReferenceId(ready.id);
+      setReference(null);setReferenceId(ready.id);setSavedReferences(old=>[ready,...old.filter(a=>a.id!==ready.id)]);
       return ready.id;
     }catch(e){
       await assetsApi.remove(ticket.asset_id).catch(()=>{});
@@ -222,12 +227,12 @@ export default function CreateVideo() {
             </Pressable>
             <Button label={t("remove")} variant="secondary" disabled={busy} onPress={()=>{setReference(null);setReferenceRights(false);}}/>
           </>}
-          {!reference&&assets.filter(a=>a.purpose==="reference"&&a.processing_status==="ready").map(a=>
+          {!reference&&savedReferences.map(a=>
             <View key={a.id} style={{gap:6}}>
               <Pressable accessibilityRole="radio" accessibilityState={{checked:referenceId===a.id}} disabled={busy} onPress={()=>setReferenceId(a.id)}>
                 <Text style={{color:colors.textHigh}}>{referenceId===a.id?"●":"○"} {a.filename}</Text>
               </Pressable>
-              <Pressable disabled={busy} onPress={async()=>{try{await assetsApi.remove(a.id);setAssets(old=>old.filter(x=>x.id!==a.id));if(referenceId===a.id)setReferenceId(null);}catch(e){setError(message(e));}}}>
+              <Pressable disabled={busy} onPress={async()=>{try{await assetsApi.remove(a.id);setAssets(old=>old.filter(x=>x.id!==a.id));setSavedReferences(old=>old.filter(x=>x.id!==a.id));if(referenceId===a.id)setReferenceId(null);}catch(e){setError(message(e));}}}>
                 <Text style={{color:colors.aiAccent}}>{t("remove")}</Text>
               </Pressable>
             </View>)}

@@ -425,20 +425,18 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                 prepared = f"vprep{idx}"
                 rotation_radians = rotation * math.pi / 180.0
 
+                from services.reference_style import COLOR_FILTERS
+                grade = COLOR_FILTERS.get(str(clip.metadata.get("reference_color_grade", "natural")))
                 visual_filter = (
                     f"[{source_label}]"
                     f"trim=start={source_start:.6f}:duration={source_duration:.6f},"
                     f"setpts=(PTS-STARTPTS)/{clip.playback_rate},"
                     f"trim=duration={target_duration:.6f},"
-                    f"scale={plan.width}:{plan.height}:force_original_aspect_ratio=decrease,"
+                    + (grade + "," if grade else "")
+                    + f"scale={plan.width}:{plan.height}:force_original_aspect_ratio=decrease,"
                     f"scale=w='iw*({scale_expr})':h='ih*({scale_expr})':eval=frame,"
                     "format=rgba,"
                 )
-                # Fixed presets only; no provider-generated FFmpeg syntax.
-                from services.reference_style import COLOR_FILTERS
-                grade = COLOR_FILTERS.get(str(clip.metadata.get("reference_color_grade", "natural")))
-                if grade:
-                    visual_filter += grade + ","
                 if abs(rotation) > 0.000001:
                     visual_filter += (
                         f"rotate={rotation_radians:.10f}:"

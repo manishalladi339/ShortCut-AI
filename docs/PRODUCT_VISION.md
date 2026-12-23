@@ -8,3 +8,8 @@ English, Hindi, Telugu, Tamil, Kannada, Malayalam with independent conversationa
 3. Add recorded speech recognition and TTS with empirically evaluated Indian languages; configurable server-side reasoning model and structured, validated edit intent. Native keyboard dictation is not equivalent to in-app voice.
 4. Visual-first story selection and recipe sequence preservation; no fabricated quantities. Unicode shaping/fonts and actual exported caption checks in all scripts.
 5. Durable create jobs, resumable upload and native save/share; measure time to first video, editing effort, export success and costs. Test with mother and five other language groups.
+
+
+### Reference video (platform-independent)
+
+Creators can optionally upload a video they have rights to analyze, or reuse an uploaded reference. Only a generic style profile guides edits of their own footage. No Instagram link field, scraping, social login, platform API, or source-media reuse. See [REFERENCE_VIDEO.md](REFERENCE_VIDEO.md).

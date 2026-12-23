@@ -72,6 +72,7 @@ async def presign_upload(
         "mime_type": body.mime_type,
         "kind": body.kind.value,
         "purpose": body.purpose,
+        "reference_rights_confirmed_at": now if body.purpose == "reference" else None,
         "size_bytes": body.size_bytes,
         "duration_sec": None,
         "width": None,
@@ -176,12 +177,15 @@ async def list_assets(
     q: str | None = None,
     tag: str | None = None,
     include_references: bool = False,
+    reference_only: bool = False,
     limit: int = Query(default=20, ge=1, le=100),
     user: dict = Depends(get_current_user),
 ) -> AssetListOut:
     db = get_db()
     query: dict = {"user_id": user["id"]}
-    if not include_references:
+    if reference_only:
+        query["purpose"] = "reference"
+    elif not include_references:
         query["purpose"] = {"$ne": "reference"}
     if kind:
         query["kind"] = kind.value
