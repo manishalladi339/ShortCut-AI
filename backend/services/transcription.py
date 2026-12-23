@@ -7,6 +7,9 @@ from typing import Protocol
 import httpx
 
 from core.config import settings
+from services.ai_meter import reserve_call, record_response
+import math
+import wave
 
 
 class TranscriptionError(RuntimeError):
@@ -22,6 +25,11 @@ class OpenAITranscriptionProvider:
         if not settings.OPENAI_API_KEY:
             raise TranscriptionError("OPENAI_API_KEY is required for transcription")
 
+        with wave.open(str(audio_path), 'rb') as audio:
+            seconds = audio.getnframes() / max(1, audio.getframerate())
+        if seconds > settings.AI_BETA_MAX_AUDIO_SEC:
+            raise TranscriptionError('Beta audio exceeds the per-asset analysis limit. Split into shorter clips.')
+        ticket = await reserve_call('transcription', settings.TRANSCRIPTION_MODEL, max(1, math.ceil(seconds / 60)))
         headers = {"Authorization": f"Bearer {settings.OPENAI_API_KEY}"}
         diarize = "transcribe-diarize" in settings.TRANSCRIPTION_MODEL.lower()
         if diarize:
@@ -51,6 +59,7 @@ class OpenAITranscriptionProvider:
         except httpx.HTTPError as exc:
             raise TranscriptionError(str(exc)) from exc
 
+        await record_response(ticket, response, model=settings.TRANSCRIPTION_MODEL, audio_seconds=seconds)
         if response.status_code >= 400:
             raise TranscriptionError(
                 f"transcription provider returned {response.status_code}: "

@@ -11,6 +11,7 @@ from typing import Any, Protocol
 import httpx
 
 from core.config import settings
+from services.ai_meter import reserve_call, record_response
 
 
 class NarrativePlanningError(RuntimeError):
@@ -195,6 +196,7 @@ class OpenAINarrativeProvider:
             },
         }
 
+        ticket = await reserve_call("narrative", settings.NARRATIVE_MODEL, 5)
         try:
             async with httpx.AsyncClient(timeout=settings.AI_PLANNER_TIMEOUT_SEC) as client:
                 response = await client.post(
@@ -205,7 +207,7 @@ class OpenAINarrativeProvider:
                     },
                     json={
                         "model": settings.NARRATIVE_MODEL,
-                        "temperature": 0.2,
+                        "max_completion_tokens": 4096,
                         "response_format": {"type": "json_object"},
                         "messages": [
                             {
@@ -222,6 +224,7 @@ class OpenAINarrativeProvider:
         except httpx.HTTPError as exc:
             raise NarrativePlanningError(str(exc)) from exc
 
+        await record_response(ticket, response, model=settings.NARRATIVE_MODEL)
         if response.status_code >= 400:
             raise NarrativePlanningError(
                 f"narrative provider returned {response.status_code}: "

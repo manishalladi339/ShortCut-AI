@@ -63,9 +63,11 @@ async def analyze_asset(
     db = get_db()
     asset = await _owned_ready_asset(asset_id, user["id"])
 
+    if not settings.OPENAI_API_KEY:
+        raise HTTPException(status_code=503, detail="AI is not configured. Quick Cut is still available.")
     existing = await db.media_intelligence.find_one(
-        {"asset_id": asset_id, "user_id": user["id"], "status": {"$in": ["queued", "running"]}},
-        {"_id": 0},
+        {"asset_id": asset_id, "user_id": user["id"], "status": {"$in": ["queued", "running", "completed"]}},
+        {"_id": 0}, sort=[("created_at", -1)],
     )
     if existing:
         return AnalyzeAssetOut(
@@ -83,7 +85,7 @@ async def analyze_asset(
         asset_id=asset_id,
         job_type=JobType.media_intelligence,
         payload={"intelligence_id": intelligence_id},
-        max_attempts=2,
+        max_attempts=1,  # Avoid automatically replaying potentially billed calls.
     )
     doc = {
         "id": intelligence_id,

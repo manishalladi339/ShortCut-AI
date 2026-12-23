@@ -6,6 +6,7 @@ from typing import Protocol
 import httpx
 
 from core.config import settings
+from services.ai_meter import reserve_call, record_response
 
 
 class EmbeddingError(RuntimeError):
@@ -24,6 +25,7 @@ class OpenAIEmbeddingProvider:
         if not settings.OPENAI_API_KEY:
             raise EmbeddingError("OPENAI_API_KEY is required for embeddings")
 
+        ticket = await reserve_call("embedding", settings.EMBEDDING_MODEL, 1)
         try:
             async with httpx.AsyncClient(timeout=settings.MEDIA_INTELLIGENCE_TIMEOUT_SEC) as client:
                 response = await client.post(
@@ -40,6 +42,7 @@ class OpenAIEmbeddingProvider:
         except httpx.HTTPError as exc:
             raise EmbeddingError(str(exc)) from exc
 
+        await record_response(ticket, response, model=settings.EMBEDDING_MODEL)
         if response.status_code >= 400:
             raise EmbeddingError(
                 f"embedding provider returned {response.status_code}: "

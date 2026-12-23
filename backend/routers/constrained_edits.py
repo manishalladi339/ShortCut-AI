@@ -7,6 +7,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException
 
 from core.config import settings
+from services.ai_meter import project_ai_scope
 from core.deps import get_current_user
 from core.security import utc_now
 from db.mongo import get_db
@@ -51,14 +52,25 @@ async def create_constrained_edit(
     localized_interpretation = None
     try:
         # Only the new conversational client opts into the paid adapter. Legacy callers retain their existing deterministic behavior.
-        if body.locale and (body.locale != "en" or not body.instruction.isascii()) and settings.OPENAI_API_KEY:
+        if body.locale and settings.OPENAI_API_KEY:
             if not settings.AI_FEATURES_ENABLED:
                 raise _error("ai.disabled", "AI editing is temporarily unavailable", 503)
             await enforce_rate_limit(
                 scope="ai.locale_edit", key=user["id"], limit=settings.AI_PLAN_RATE_LIMIT,
                 window_seconds=settings.EXPENSIVE_ACTION_RATE_WINDOW_SEC,
             )
-            instruction, localized_interpretation = await interpret_edit(body.instruction, body.locale)
+            sequence = next((s for s in state.get("sequences", []) if s.get("id") == state.get("active_sequence_id")), {})
+            prior = await get_db().ai_constrained_edit_proposals.find_one(
+                {"project_id": project_id, "user_id": user["id"], "status": "applied"},
+                {"_id": 0, "instruction": 1, "normalized_instruction": 1}, sort=[("updated_at", -1)],
+            )
+            context = {"tracks": [{"kind": t.get("kind"), "clip_count": len(t.get("clips", []))}
+                                  for t in sequence.get("tracks", [])],
+                       "caption_count": len(sequence.get("captions", [])),
+                       "last_applied_request": prior,
+                       "scope_start_sec": body.scope_start_sec, "scope_end_sec": body.scope_end_sec}
+            with project_ai_scope(user["id"], project_id):
+                instruction, localized_interpretation = await interpret_edit(body.instruction, body.locale, context=context)
         additional_intents, additional_operations = await build_semantic_broll_replacements(
             project_id=project_id,
             user_id=user["id"],

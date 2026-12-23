@@ -7,6 +7,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from core.config import settings
+from services.ai_meter import project_ai_scope
+from services.creation_intent import interpret_creation
 from core.deps import get_current_user
 from db.mongo import get_db
 from models.ai_plan import AIEditPlanOut, ApplyAIEditPlanRequest, CreateAIEditPlanRequest
@@ -70,7 +72,16 @@ async def create_ai_edit_plan(
         )
 
     await enforce_daily_ai_plan_limit(user=user)
-    plan = await build_plan(project=project, user_id=user["id"], state=state, body=body)
+    with project_ai_scope(user["id"], project_id):
+        if body.locale and body.objective:
+            if not settings.OPENAI_API_KEY:
+                raise HTTPException(503, detail="AI is not configured. Quick Cut is still available.")
+            sources = await db.assets.find(
+                {"project_id": project_id, "user_id": user["id"], "processing_status": "ready"},
+                {"_id": 0, "filename": 1, "kind": 1, "duration_sec": 1},
+            ).to_list(12)
+            body = await interpret_creation(body, sources)
+        plan = await build_plan(project=project, user_id=user["id"], state=state, body=body)
     apply_music_ducking_policy(plan, body)
     plan["evaluation"] = evaluate_plan(plan)
     await db.ai_edit_plans.insert_one(plan.copy())

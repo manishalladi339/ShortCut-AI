@@ -1,0 +1,9 @@
+# AI beta hardening (Dec 2026)
+This is a staged paid-beta change, not a production-ready release.
+- Docker starts the intelligence worker with the other services when using docker compose up -d --build. Never commit the API key. Quick Cut needs no key.
+- Terra is the candidate model for vision, narrative and intent; provider calls require live verification. Whisper-1 is deliberately retained for word timestamps until migration to a supported timestamp/alignment pipeline; shutdown Feb 26 2027. No invented captions.
+- Project-scoped Mongo reservations are conservative request allowances, not guaranteed invoice caps. Default 100 cents of reservation allowance per project; charged calls can have different actual costs. Usage response and estimated USD are recorded in ai_project_budgets. Legacy callers outside scope are not yet globally metered. Use prepaid credits and disable auto-recharge for testing.
+- No automatic media-intelligence retry; completed asset analysis reused. Failed stages may still cost money; stage-level recovery and concurrent analyze deduplication remain outstanding.
+- Initial multilingual brief may override duration and supported flags; clarification shown as error text, not a full conversational UI. Follow-up requests receive bounded timeline context and last applied instruction. Voice input, unsupported operations, photo editing, native gallery export and live multilingual quality benchmarks remain pending.
+- Test cases: clear requests, typo, Roman Telugu, Hinglish, native Hindi/Telugu/Tamil/Kannada/Malayalam, ambiguous pronouns, conflicting durations, unsupported effects, quiet/no-audio footage, failed requests, repeat analysis, Quick Cut regression.
+- Keep existing local SDK 58 modifications; do not reset local branch or remove volumes. Review git diff and CI before integrating.

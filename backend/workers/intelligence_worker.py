@@ -13,7 +13,8 @@ from db.mongo import close as close_mongo
 from db.mongo import get_db
 from models.job import JobStatus, JobType
 from services import job_service
-from services.audio_extract import extract_mono_16k
+from services.audio_extract import extract_mono_16k, has_audio_stream, is_digital_silence
+from services.ai_meter import project_ai_scope
 from services.broll_planning import visual_text
 from services.beat_detection import estimate_beat_grid
 from services.embeddings import get_embedding_provider
@@ -160,6 +161,8 @@ async def process_one() -> bool:
         return False
     db = get_db()
     intelligence_id = job.get("payload", {}).get("intelligence_id")
+    scope = project_ai_scope(job['user_id'], job.get('project_id'))
+    scope.__enter__()
     try:
         record = await db.media_intelligence.find_one({"id": intelligence_id, "user_id": job["user_id"]}, {"_id": 0})
         asset = await db.assets.find_one({"id": job["asset_id"], "user_id": job["user_id"]}, {"_id": 0})
@@ -175,34 +178,23 @@ async def process_one() -> bool:
             with materialize(asset["storage_key"], suffix=suffix) as source:
                 audio = root / "speech.wav"
                 await _progress(job, 15)
-                extract_mono_16k(source, audio)
-                await _progress(job, 25)
-                try:
-                    silences = detect_silences(
-                        audio,
-                        duration_sec=asset.get("duration_sec"),
-                    )
-                except SilenceDetectionError as exc:
-                    logger.warning(
-                        "silence detection skipped for asset %s: %s",
-                        asset["id"],
-                        exc,
-                    )
-                    silences = []
-                try:
-                    rhythm_events = detect_rhythm_events(audio)
-                except RhythmDetectionError as exc:
-                    logger.warning(
-                        "rhythm detection skipped for asset %s: %s",
-                        asset["id"],
-                        exc,
-                    )
-                    rhythm_events = []
-                beat_grid = estimate_beat_grid(
-                    [event["time"] for event in rhythm_events]
-                )
-                await _progress(job, 40)
-                transcript = await get_transcription_provider().transcribe(audio)
+                silences, rhythm_events, beat_grid = [], [], None
+                transcript = {"text": "", "words": [], "segments": [], "provider": "no_speech"}
+                if has_audio_stream(source):
+                    extract_mono_16k(source, audio)
+                    await _progress(job, 25)
+                    if not is_digital_silence(audio):
+                        try:
+                            silences = detect_silences(audio, duration_sec=asset.get("duration_sec"))
+                        except SilenceDetectionError as exc:
+                            logger.warning("silence detection skipped: %s", exc)
+                        try:
+                            rhythm_events = detect_rhythm_events(audio)
+                        except RhythmDetectionError as exc:
+                            logger.warning("rhythm detection skipped: %s", exc)
+                        beat_grid = estimate_beat_grid([event["time"] for event in rhythm_events])
+                        await _progress(job, 40)
+                        transcript = await get_transcription_provider().transcribe(audio)
                 scenes, visual_observations = [], []
                 if asset["kind"] == "video":
                     await _progress(job, 55)
@@ -276,6 +268,8 @@ async def process_one() -> bool:
             )
         logger.exception("media intelligence failed for job %s", job["id"])
         return True
+    finally:
+        scope.__exit__(None, None, None)
 
 
 async def run_forever() -> None:

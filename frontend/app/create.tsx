@@ -45,13 +45,13 @@ export default function CreateVideo() {
   async function choose() {
     try {
       setError("");
-      const r=await ImagePicker.launchImageLibraryAsync({mediaTypes:["images","videos"],allowsMultipleSelection:true,orderedSelection:true,selectionLimit:12,quality:1});
+      const r=await ImagePicker.launchImageLibraryAsync({mediaTypes:["videos"],allowsMultipleSelection:true,orderedSelection:true,selectionLimit:12,quality:1});
       if(r.canceled)return;
       setPicked(old=>[...old,...r.assets.map(a=>({uri:a.uri,name:a.fileName??a.uri.split("/").pop()??"media",mime:a.mimeType??(a.type==="video"?"video/mp4":"image/jpeg"),size:a.fileSize??0,kind:a.type==="video"?"video" as const:"image" as const}))].slice(0,12));
     }catch(e){setError(message(e));}
   }
   async function chooseFiles() {
-    try { const r=await DocumentPicker.getDocumentAsync({type:["video/*","image/*"],multiple:true,copyToCacheDirectory:true});
+    try { const r=await DocumentPicker.getDocumentAsync({type:["video/*"],multiple:true,copyToCacheDirectory:true});
       if(r.canceled)return;
       setPicked(old=>[...old,...r.assets.map(a=>({uri:a.uri,name:a.name,mime:a.mimeType??"application/octet-stream",size:a.size??0,kind:(a.mimeType?.startsWith("video/")||/\.(mp4|mov|m4v|webm)$/i.test(a.name))?"video" as const:"image" as const}))].slice(0,12));
     }catch(e){setError(message(e));}
@@ -110,12 +110,13 @@ export default function CreateVideo() {
         setState(s);
       }else{
         setPhase("analyze");
-        for(const a of list.filter(x=>x.processing_status==="ready"&&(x.kind==="video"||x.kind==="image"))){
+        if(list.some(x=>x.kind==="image"))throw new Error("Photo editing is not supported in this beta. Remove photos and try video clips.");
+        for(const a of list.filter(x=>x.processing_status==="ready"&&x.kind==="video")){
           const existing=await intelligenceApi.get(a.id).catch(()=>null);
           if(existing?.status!=="completed"){const job=await intelligenceApi.analyze(a.id);await waitJob(job.job_id);}
         }
         setPhase("plan");
-        const plan=await aiPlansApi.create(projectId,{objective:idea.trim()||undefined,director_mode:videos.length>2?"multi_asset":"standard",target_duration_sec:45,max_clips:12,include_captions:true,remove_dead_air:true,smart_reframe:true,music_ducking:true});
+        const plan=await aiPlansApi.create(projectId,{objective:idea.trim()||undefined,locale:locale??undefined,director_mode:videos.length>2?"multi_asset":"standard",target_duration_sec:45,max_clips:12,include_captions:true,remove_dead_air:true,smart_reframe:true,music_ducking:true});
         // The user's Create action authorizes initial draft only. Never replace an existing timeline.
         s=await aiPlansApi.apply(projectId,plan.id,{expected_version:plan.project_state_version,replace_existing_video_clips:false});
         setState(s);

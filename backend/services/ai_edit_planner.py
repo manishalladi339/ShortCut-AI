@@ -261,7 +261,7 @@ async def build_plan(
 
     narrative = (
         chronological_visual_narrative(chosen, assets)
-        if visual_only else await structure_narrative(
+        if visual_only and settings.NARRATIVE_PROVIDER.lower() == 'deterministic' else await structure_narrative(
             objective=objective,
             project=project,
             candidates=chosen,

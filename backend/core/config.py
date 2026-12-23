@@ -129,17 +129,19 @@ class Settings:
     # Speech / AI providers
     TRANSCRIPTION_PROVIDER: str = os.environ.get("TRANSCRIPTION_PROVIDER", "openai")
     TRANSCRIPTION_MODEL: str = os.environ.get(
-        "TRANSCRIPTION_MODEL", "gpt-4o-transcribe-diarize"
+        "TRANSCRIPTION_MODEL", "whisper-1"
     )
     VISION_PROVIDER: str = os.environ.get("VISION_PROVIDER", "openai")
-    VISION_MODEL: str = os.environ.get("VISION_MODEL", "gpt-4o")
-    MAX_VISION_FRAMES: int = int(os.environ.get("MAX_VISION_FRAMES", "8"))
+    VISION_MODEL: str = os.environ.get("VISION_MODEL", "gpt-6.1-terra")
+    MAX_VISION_FRAMES: int = int(os.environ.get("MAX_VISION_FRAMES", "6"))
+    AI_PROJECT_RESERVATION_CENTS: int = int(os.environ.get("AI_PROJECT_RESERVATION_CENTS", "100"))
+    AI_BETA_MAX_AUDIO_SEC: int = int(os.environ.get("AI_BETA_MAX_AUDIO_SEC", "300"))
     EMBEDDING_PROVIDER: str = os.environ.get("EMBEDDING_PROVIDER", "openai")
     EMBEDDING_MODEL: str = os.environ.get(
         "EMBEDDING_MODEL", "text-embedding-3-small"
     )
     NARRATIVE_PROVIDER: str = os.environ.get("NARRATIVE_PROVIDER", "deterministic")
-    NARRATIVE_MODEL: str = os.environ.get("NARRATIVE_MODEL", "gpt-5-mini")
+    NARRATIVE_MODEL: str = os.environ.get("NARRATIVE_MODEL", "gpt-6.1-terra")
     AI_PLANNER_TIMEOUT_SEC: int = int(os.environ.get("AI_PLANNER_TIMEOUT_SEC", "120"))
     OPENAI_API_KEY: str = os.environ.get("OPENAI_API_KEY", "")
     OPENAI_API_BASE: str = os.environ.get(

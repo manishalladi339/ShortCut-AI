@@ -9,6 +9,7 @@ from typing import Protocol
 import httpx
 
 from core.config import settings
+from services.ai_meter import reserve_call, record_response
 
 
 class VisionError(RuntimeError):
@@ -129,6 +130,7 @@ class OpenAIVisionProvider:
                 }
             )
 
+        ticket = await reserve_call("vision", settings.VISION_MODEL, max(2, len(frames)))
         try:
             async with httpx.AsyncClient(timeout=settings.AI_PLANNER_TIMEOUT_SEC) as client:
                 response = await client.post(
@@ -139,7 +141,7 @@ class OpenAIVisionProvider:
                     },
                     json={
                         "model": settings.VISION_MODEL,
-                        "temperature": 0.1,
+                        "max_completion_tokens": 4096,
                         "response_format": {"type": "json_object"},
                         "messages": [{"role": "user", "content": content}],
                     },
@@ -147,6 +149,7 @@ class OpenAIVisionProvider:
         except httpx.HTTPError as exc:
             raise VisionError(str(exc)) from exc
 
+        await record_response(ticket, response, model=settings.VISION_MODEL)
         if response.status_code >= 400:
             raise VisionError(
                 f"vision provider returned {response.status_code}: {response.text[:1200]}"

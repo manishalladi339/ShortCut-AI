@@ -103,6 +103,7 @@ class ApplyAIEditPlanRequest(BaseModel):
 
 class CreateAIEditPlanRequest(BaseModel):
     objective: str | None = Field(default=None, max_length=2000)
+    locale: Literal["en", "hi", "te", "ta", "kn", "ml"] | None = None
     target_audience: str | None = Field(default=None, max_length=500)
     director_mode: Literal["standard", "multi_asset"] = "standard"
     target_duration_sec: float = Field(default=45.0, ge=5.0, le=900.0)
