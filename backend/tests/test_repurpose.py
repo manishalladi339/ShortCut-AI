@@ -44,3 +44,13 @@ def test_windows_cover_late_content_and_sequence_uses_real_source_timing():
     assert seq["captions"][0]["start"]==0
     assert seq["metadata"]["hook"]==row["hook"]
     assert seq["metadata"]["requested_count"]==10
+
+
+def test_distinct_selection_recovers_two_adjacent_reels_blocked_by_best_window():
+    candidates=[
+        {"id":"middle","start":15,"end":45,"text":"a compelling story with a surprise ending","score":.99},
+        {"id":"left","start":0,"end":30,"text":"how chefs prepare fresh seasonal vegetables","score":.80},
+        {"id":"right","start":30,"end":60,"text":"why consistent exercise improves your endurance","score":.70},
+    ]
+    assert [r["id"] for r in select_distinct(candidates,{},1)]==["middle"]
+    assert [r["id"] for r in select_distinct(candidates,{},2)]==["left","right"]

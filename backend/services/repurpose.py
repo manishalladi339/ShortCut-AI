@@ -172,18 +172,37 @@ async def rank_windows(candidates, objective):
 
 
 def select_distinct(candidates, scores, count):
-    ranked=sorted(candidates,key=lambda c:(-(.75*scores.get(c["id"],c["score"])+.25*c["score"]),c["start"]))
-    result=[]
-    for row in ranked:
-        tokens=words(row["text"])
-        if any(row["start"]<old["end"] and old["start"]<row["end"] for old in result):
-            continue
-        if any(len(tokens & words(old["text"]))/max(1,len(tokens | words(old["text"])))>.68 for old in result):
-            continue
-        result.append({**row,"editorial_score":round(100*(.75*scores.get(row["id"],row["score"])+.25*row["score"]),1)})
-        if len(result)>=count:
-            break
-    return result
+    def combined(row):
+        return .75*scores.get(row["id"],row["score"])+.25*row["score"]
+
+    def choose(ordered):
+        result=[]
+        token_sets=[]
+        for row in ordered:
+            tokens=words(row["text"])
+            if any(row["start"]<old["end"] and old["start"]<row["end"] for old in result):
+                continue
+            if any(len(tokens & old_tokens)/max(1,len(tokens | old_tokens))>.68 for old_tokens in token_sets):
+                continue
+            result.append({**row,"editorial_score":round(100*combined(row),1)})
+            token_sets.append(tokens)
+            if len(result)>=count:
+                break
+        return result
+
+    ranked=sorted(candidates,key=lambda c:(-combined(c),c["start"]))
+    result=choose(ranked)
+    if len(result)<count:
+        # A high-scoring window may block two adjacent, valid highlights.
+        # Try both temporal directions before returning fewer than requested.
+        # Keep the quality-first selection unless an alternative yields more
+        # distinct reels; never relax source overlap or text deduplication.
+        alternatives=[
+            choose(sorted(candidates,key=lambda c:(c["end"],-combined(c),c["start"]))),
+            choose(sorted(candidates,key=lambda c:(-c["start"],-combined(c),c["end"]))),
+        ]
+        result=max([result,*alternatives],key=lambda rows:(len(rows),sum(combined(r) for r in rows)))
+    return sorted(result,key=lambda c:(-combined(c),c["start"]))
 
 
 def create_sequence(row, asset, record, index, requested_count, body):

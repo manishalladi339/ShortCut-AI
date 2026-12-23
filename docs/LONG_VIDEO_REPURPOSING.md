@@ -12,3 +12,5 @@ Upload one original video and request, in a supported conversational language, e
 - No live AI requests are made by the deterministic tests. End-to-end mobile upload, long source ingest, ranking quality, framing, preview generation, translation and final exports require live validation.
 
 - Local beta storage now streams incoming uploads into a temporary file with a size cap and atomically publishes completed objects. Interrupted or rejected uploads do not overwrite existing files. Local media worker copies use bounded-memory file copying. Native client upload memory use and actual long-file performance still require device testing.
+
+- When the highest-ranked window blocks adjacent valid highlights, a bounded temporal fallback attempts to recover more distinct reels. If the requested count cannot be reached, the response remains honest and returns fewer without overlapping or duplicating footage.
