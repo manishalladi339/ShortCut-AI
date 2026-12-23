@@ -42,3 +42,21 @@ def test_preview_watermark_is_burned_into_video(tmp_path):
                                         "-frames:v", "1", "-f", "rawvideo",
                                         "-pix_fmt", "gray", "-"])
     assert pixels(raw) != pixels(marked)
+
+def test_preview_artifact_never_has_a_download_url(monkeypatch):
+    from datetime import datetime, timezone
+    from routers import render
+    class Storage:
+        def presign_download(self, key, ttl_seconds=3600):
+            return f"https://example.invalid/{key}?ttl={ttl_seconds}"
+    monkeypatch.setattr(render, "get_storage", lambda: Storage())
+    now = datetime.now(timezone.utc)
+    doc = dict(id="draft", user_id="owner", project_id="p", sequence_id="s",
+               project_state_version=7, status="completed", preset=PREVIEW_PRESET,
+               job_id="j", storage_key="draft.mp4", created_at=now, updated_at=now)
+    draft = render._export_out(doc)
+    assert draft.download_url is None
+    assert draft.preview_url.endswith("?ttl=600")
+    final = render._export_out({**doc, "preset": "vertical_1080p"})
+    assert final.preview_url is None
+    assert final.download_url.endswith("?ttl=3600")

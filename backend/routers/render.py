@@ -97,13 +97,6 @@ async def create_export(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={"error": {"code": "render.disabled", "message": "Rendering is temporarily unavailable"}},
         )
-    await enforce_rate_limit(
-        scope="render.create",
-        key=user["id"],
-        limit=settings.RENDER_RATE_LIMIT,
-        window_seconds=settings.EXPENSIVE_ACTION_RATE_WINDOW_SEC,
-    )
-    await enforce_render_concurrency(user_id=user["id"])
     plan = await compile_render_plan(
         project_id=project_id,
         user_id=user["id"],
@@ -153,6 +146,13 @@ async def create_export(
         existing = await _reconcile_export_from_job(existing)
         return _export_out(existing)
 
+    # Only new render work consumes existing beta resource protections.
+    await enforce_rate_limit(
+        scope="render.create", key=user["id"],
+        limit=settings.RENDER_RATE_LIMIT,
+        window_seconds=settings.EXPENSIVE_ACTION_RATE_WINDOW_SEC,
+    )
+    await enforce_render_concurrency(user_id=user["id"])
     await enforce_daily_render_limit(user=user)
     now = utc_now()
     export_id = str(uuid.uuid4())

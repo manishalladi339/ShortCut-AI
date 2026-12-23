@@ -8,7 +8,7 @@ async function chooseEnglish(page: import("@playwright/test").Page) {
   await expect(page.getByTestId("welcome-title")).toBeVisible();
 }
 test("email user chooses language and creates a real no-credit video", async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(340_000);
   const email = `e2e-${Date.now()}@shortcut.ai`;
   await chooseEnglish(page);
   await page.getByTestId("welcome-signup-button").click();
@@ -40,6 +40,11 @@ test("email user chooses language and creates a real no-credit video", async ({ 
   expect(output.ok()).toBeTruthy();
   expect((await output.body()).byteLength).toBeGreaterThan(1000);
   await expect(page.getByText("Watch or download", {exact:true})).toHaveCount(0);
+  // Approval is the only action in this flow that requests a clean artifact.
+  await page.getByTestId("approve-final-export").click();
+  await expect(page.getByText("Watch or download", {exact:true})).toBeVisible({timeout:150_000});
+  await expect(video).not.toHaveAttribute("src", url!);
+  await expect(page.getByTestId("approve-final-export")).toHaveCount(0);
 });
 test("language selection persists before account creation", async ({ page }) => {
   await page.goto("/");
