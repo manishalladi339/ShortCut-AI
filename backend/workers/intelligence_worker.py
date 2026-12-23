@@ -25,7 +25,7 @@ from services.rhythm_detection import RhythmDetectionError, detect_rhythm_events
 from services.silence_detection import SilenceDetectionError, detect_silences
 from services.semantic_units import build_semantic_units
 from services.storage import materialize
-from services.transcription import get_transcription_provider
+from services.transcription import transcribe_complete_audio
 from services.vision import get_vision_provider
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s :: %(message)s")
@@ -196,7 +196,10 @@ async def process_one() -> bool:
                             logger.warning("rhythm detection skipped: %s", exc)
                         beat_grid = estimate_beat_grid([event["time"] for event in rhythm_events])
                         await _progress(job, 40)
-                        transcript = await cache.run('transcript', lambda: get_transcription_provider().transcribe(audio, cache=cache, silences=silences))
+                        async def chunk_progress(index, count):
+                            await _progress(job, 40 + min(14, int(14 * index / max(count, 1))))
+                        transcript = await cache.run('transcript', lambda: transcribe_complete_audio(
+                            audio, cache=cache, silences=silences, progress=chunk_progress))
                 scenes, visual_observations = [], []
                 if asset["kind"] == "video":
                     await _progress(job, 55)
@@ -215,7 +218,15 @@ async def process_one() -> bool:
         semantic_units = build_semantic_units(segments=segments, scenes=scenes, split_on_speaker=True)
         await _progress(job, 80)
         embedder = get_embedding_provider()
-        semantic_vectors = await cache.run("semantic_vectors", lambda: embedder.embed([unit["text"] for unit in semantic_units])) if semantic_units else []
+        async def embed_units():
+            vectors = []
+            for start in range(0, len(semantic_units), 64):
+                await _progress(job, 80 + min(13, int(13 * start / max(1, len(semantic_units)))))
+                texts = [unit["text"] for unit in semantic_units[start:start+64]]
+                batch = await cache.run(f"semantic_vectors_batch_{start}", lambda: embedder.embed(texts))
+                vectors.extend(batch)
+            return vectors
+        semantic_vectors = await cache.run("semantic_vectors", embed_units) if semantic_units else []
         visual_observations = [item for item in visual_observations if visual_text(item)]
         visual_texts = [visual_text(item) for item in visual_observations]
         visual_vectors = await cache.run("visual_vectors", lambda: embedder.embed(visual_texts)) if visual_texts else []

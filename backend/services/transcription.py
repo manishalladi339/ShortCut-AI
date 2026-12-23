@@ -11,6 +11,7 @@ from services.ai_meter import reserve_call, record_response
 import math
 import wave
 import io
+from tempfile import TemporaryDirectory
 
 
 class TranscriptionError(RuntimeError):
@@ -176,3 +177,97 @@ def get_transcription_provider() -> TranscriptionProvider:
             return GPTTranscribeProvider()
         return OpenAITranscriptionProvider()
     raise TranscriptionError(f"unsupported transcription provider: {provider}")
+
+
+def long_audio_ranges(frame_count: int, rate: int, limit_sec: int, silences=None):
+    """Partition the complete source without gaps; favor measured pauses."""
+    if frame_count <= 0 or rate <= 0 or limit_sec < 10:
+        raise TranscriptionError("Invalid long audio configuration")
+    # 16kHz mono WAV slices stay comfortably below normal multipart limits.
+    maximum = min(240, limit_sec) * rate
+    pauses = sorted({round((float(s["start"]) + float(s["end"]))*rate/2)
+                     for s in silences or [] if float(s["end"]) > float(s["start"])})
+    cursor = 0
+    while cursor < frame_count:
+        end = min(frame_count, cursor + maximum)
+        if end < frame_count:
+            options = [b for b in pauses if end - 20*rate <= b <= end and b > cursor + rate]
+            if options:
+                end = max(options)
+        yield cursor, end
+        cursor = end
+
+
+def offset_timestamp_rows(rows, offset, duration, chunk_index):
+    result = []
+    for row in rows or []:
+        try:
+            start,end = float(row["start"]),float(row["end"])
+            if not math.isfinite(start) or not math.isfinite(end):
+                continue
+            start,end = max(0.,start),min(duration,end)
+            if end <= start:
+                continue
+            item = {**row,"start":round(start+offset,6),"end":round(end+offset,6)}
+            # Chunk-local diarization labels do not imply cross-chunk identity.
+            if item.get("speaker") is not None:
+                item["speaker"] = f"chunk{chunk_index}:{item['speaker']}"
+            result.append(item)
+        except (KeyError,TypeError,ValueError):
+            continue
+    return result
+
+
+class _SliceCache:
+    def __init__(self, cache, prefix):
+        self.cache,self.prefix=cache,prefix
+
+    async def run(self, stage, producer):
+        return await self.cache.run(self.prefix+"_"+stage,producer)
+
+
+async def transcribe_complete_audio(audio_path: Path, *, cache=None, silences=None, progress=None):
+    """Use the existing provider for short audio; cache long source slices independently."""
+    provider = get_transcription_provider()
+    with wave.open(str(audio_path),"rb") as source:
+        rate,count=source.getframerate(),source.getnframes()
+        seconds=count/max(rate,1)
+        if seconds <= settings.AI_BETA_MAX_AUDIO_SEC:
+            return await provider.transcribe(audio_path,cache=cache,silences=silences)
+        if seconds > settings.REPURPOSE_MAX_SOURCE_SEC:
+            raise TranscriptionError("Long-video beta source exceeds the configured duration limit.")
+        ranges=list(long_audio_ranges(count,rate,settings.AI_BETA_MAX_AUDIO_SEC,silences))
+        words,segments,texts,languages,speakers=[],[],[],[],set()
+        quality=set()
+        with TemporaryDirectory(prefix="shortcut-long-audio-") as folder:
+            path=Path(folder)/"slice.wav"
+            for index,(start,end) in enumerate(ranges):
+                if progress:
+                    await progress(index,len(ranges))
+                source.setpos(start)
+                with wave.open(str(path),"wb") as output:
+                    output.setnchannels(source.getnchannels())
+                    output.setsampwidth(source.getsampwidth())
+                    output.setframerate(rate)
+                    output.writeframes(source.readframes(end-start))
+                offset,duration=start/rate,(end-start)/rate
+                local_silences=[{"start":max(0.,float(s["start"])-offset),
+                                  "end":min(duration,float(s["end"])-offset)}
+                    for s in silences or [] if float(s["end"])>offset and float(s["start"])<offset+duration]
+                sliced_cache=_SliceCache(cache,f"long_{index}") if cache else None
+                async def run_slice():
+                    return await provider.transcribe(path,cache=sliced_cache,silences=local_silences)
+                result=await cache.run(f"long_slice_{index}",run_slice) if cache else await run_slice()
+                words.extend(offset_timestamp_rows(result.get("words"),offset,duration,index))
+                segments.extend(offset_timestamp_rows(result.get("segments"),offset,duration,index))
+                texts.append(str(result.get("text") or "").strip())
+                if result.get("language"):
+                    languages.append(result["language"])
+                speakers.update(str(s["speaker"]) for s in segments if s.get("speaker") is not None)
+                quality.add(result.get("timing_quality","unknown"))
+        if not segments and any(texts):
+            raise TranscriptionError("Long transcription did not return usable timestamps.")
+        return {"text":" ".join(t for t in texts if t),"words":words,"segments":segments,
+                "language":languages[0] if languages else None,"speakers":sorted(speakers),
+                "diarized":False,"provider":"openai-compatible","model":settings.TRANSCRIPTION_MODEL,
+                "timing_quality":next(iter(quality)) if len(quality)==1 else "mixed"}

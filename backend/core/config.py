@@ -137,6 +137,7 @@ class Settings:
     AI_PROJECT_RESERVATION_CENTS: int = int(os.environ.get("AI_PROJECT_RESERVATION_CENTS", "100"))
     AI_GLOBAL_RESERVATION_CENTS: int = int(os.environ.get("AI_GLOBAL_RESERVATION_CENTS", "0"))
     AI_BETA_MAX_AUDIO_SEC: int = int(os.environ.get("AI_BETA_MAX_AUDIO_SEC", "300"))
+    REPURPOSE_MAX_SOURCE_SEC: int = int(os.environ.get("REPURPOSE_MAX_SOURCE_SEC", "3600"))
     EMBEDDING_PROVIDER: str = os.environ.get("EMBEDDING_PROVIDER", "openai")
     EMBEDDING_MODEL: str = os.environ.get(
         "EMBEDDING_MODEL", "text-embedding-3-small"

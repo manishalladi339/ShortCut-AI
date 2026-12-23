@@ -16,6 +16,8 @@ def analysis_signature(asset: dict) -> str:
               settings.VISION_PROVIDER, settings.MAX_VISION_FRAMES,
               settings.EMBEDDING_MODEL, settings.EMBEDDING_PROVIDER,
               settings.SCENE_DETECTION_THRESHOLD]
+    if float(asset.get("duration_sec") or 0) > settings.AI_BETA_MAX_AUDIO_SEC:
+        values.extend(["long_audio_v1", settings.AI_BETA_MAX_AUDIO_SEC, settings.REPURPOSE_MAX_SOURCE_SEC])
     return hashlib.sha256(json.dumps(values, default=str).encode()).hexdigest()
 
 
