@@ -1437,7 +1437,7 @@ def apply_constrained_operations(
             )
             continue
 
-        if op in {"update_caption", "remove_caption"}:
+        if op in {"update_caption", "remove_caption", "translate_caption"}:
             if component != "captions":
                 raise ValueError("Caption operation has invalid component")
             caption_id = str(payload.get("caption_id") or "")
@@ -1457,6 +1457,14 @@ def apply_constrained_operations(
                     for item in sequence.get("captions") or []
                     if item.get("id") != caption_id
                 ]
+            elif op == "translate_caption":
+                if str(cue.get("text")) != payload.get("expected_text"):
+                    raise ValueError("Caption changed after translation was proposed")
+                text = payload.get("text")
+                if not isinstance(text, str) or not text.strip() or len(text) > 500:
+                    raise ValueError("Invalid translated caption")
+                cue["text"] = text
+                cue["style"] = {**(cue.get("style") or {}), **(payload.get("style") or {})}
             else:
                 style = payload.get("style") or {}
                 cue["style"] = {**(cue.get("style") or {}), **style}

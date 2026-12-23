@@ -102,6 +102,7 @@ def _cue_override(
 
     position = str(style.get("vertical_position") or "default").lower()
     y_ratio = {
+        "top": 0.19,
         "higher": 0.76,
         "default": 0.86,
         "lower": 0.92,

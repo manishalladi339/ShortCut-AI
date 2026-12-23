@@ -5,6 +5,20 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 
+OutputLanguage = Literal["en", "hi", "te", "ta", "kn", "ml"]
+CaptionLanguage = Literal["original", "en", "hi", "te", "ta", "kn", "ml"]
+
+
+class OutputLanguagePreferences(BaseModel):
+    """Video content languages are deliberately independent of the UI locale."""
+    caption_language: CaptionLanguage = "original"
+    overlay_language: OutputLanguage | None = None
+    overlay_request: str | None = Field(default=None, max_length=500)
+    voiceover_language: OutputLanguage | None = None
+    voiceover_tone: Literal["natural", "energetic", "calm", "professional"] = "natural"
+    original_audio: Literal["preserve", "duck", "mute"] = "preserve"
+
+
 class HighlightCandidate(BaseModel):
     asset_id: str
     intelligence_id: str
@@ -74,6 +88,8 @@ class AIEditPlanOut(BaseModel):
     creator_memory_confidence: dict[str, float] = Field(default_factory=dict)
     creator_memory_evidence_count: int = Field(default=0, ge=0)
     audience_profile: dict[str, Any] = Field(default_factory=dict)
+    output_languages: OutputLanguagePreferences = Field(default_factory=OutputLanguagePreferences)
+    output_copy: dict[str, Any] = Field(default_factory=dict)
     narrative_summary: str = ""
     caption_suggestion: str = ""
     cta_suggestion: str = ""
@@ -104,6 +120,7 @@ class ApplyAIEditPlanRequest(BaseModel):
 class CreateAIEditPlanRequest(BaseModel):
     objective: str | None = Field(default=None, max_length=2000)
     locale: Literal["en", "hi", "te", "ta", "kn", "ml"] | None = None
+    output_languages: OutputLanguagePreferences = Field(default_factory=OutputLanguagePreferences)
     target_audience: str | None = Field(default=None, max_length=500)
     director_mode: Literal["standard", "multi_asset"] = "standard"
     target_duration_sec: float = Field(default=45.0, ge=5.0, le=900.0)

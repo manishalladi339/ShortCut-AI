@@ -24,6 +24,7 @@ from services.constrained_editing import (
 )
 from services.creator_memory import refresh_creator_memory
 from services.edit_intent_language import interpret_edit
+from services.output_languages import caption_language_revision
 from services.rate_limit import enforce_rate_limit
 from services.semantic_broll_editing import build_semantic_broll_replacements
 from services.qa_fix_planning import build_qa_fix_proposal
@@ -72,14 +73,22 @@ async def create_constrained_edit(
             with project_ai_scope(user["id"], project_id):
                 instruction, localized_interpretation = await interpret_edit(body.instruction, body.locale, context=context)
         with project_ai_scope(user["id"], project_id):
-            additional_intents, additional_operations = await build_semantic_broll_replacements(
-                project_id=project_id,
-                user_id=user["id"],
-                state=state,
-                instruction=instruction,
-                scope_start_sec=body.scope_start_sec,
+            language_revision = await caption_language_revision(
+                user_id=user["id"], project_id=project_id, state=state,
+                instruction=instruction, scope_start_sec=body.scope_start_sec,
                 scope_end_sec=body.scope_end_sec,
             )
+            if language_revision is not None:
+                additional_intents, additional_operations = language_revision
+            else:
+                additional_intents, additional_operations = await build_semantic_broll_replacements(
+                    project_id=project_id,
+                    user_id=user["id"],
+                    state=state,
+                    instruction=instruction,
+                    scope_start_sec=body.scope_start_sec,
+                    scope_end_sec=body.scope_end_sec,
+                )
         proposal = build_constrained_proposal(
             project_id=project_id,
             user_id=user["id"],

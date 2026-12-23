@@ -60,6 +60,8 @@ export interface AIEditPlan {
   creator_memory_confidence: Record<string, number>;
   creator_memory_evidence_count: number;
   audience_profile: Record<string, any>;
+  output_languages?: OutputLanguagePreferences;
+  output_copy?: Record<string, any>;
   narrative_summary: string;
   caption_suggestion: string;
   cta_suggestion: string;
@@ -77,7 +79,18 @@ export interface AIEditPlan {
   skipped_operation_ids: string[];
 }
 
+export type OutputLanguage = "en" | "hi" | "te" | "ta" | "kn" | "ml";
+export interface OutputLanguagePreferences {
+  caption_language?: OutputLanguage | "original";
+  overlay_language?: OutputLanguage | null;
+  overlay_request?: string | null;
+  voiceover_language?: OutputLanguage | null;
+  voiceover_tone?: "natural" | "energetic" | "calm" | "professional";
+  original_audio?: "preserve" | "duck" | "mute";
+}
+
 export interface CreateAIEditPlanPayload {
+  output_languages?: OutputLanguagePreferences;
   objective?: string;
   locale?: "en" | "hi" | "te" | "ta" | "kn" | "ml";
   target_audience?: string;

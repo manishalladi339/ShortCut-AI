@@ -35,6 +35,17 @@ def apply_brief(body: CreateAIEditPlanRequest, content: str) -> CreateAIEditPlan
                 if type(data[key]) is not bool:
                     raise ValueError("Invalid " + key)
                 updates[key] = data[key]
+        language_updates = data.get("output_languages")
+        if language_updates is not None:
+            if not isinstance(language_updates, dict):
+                raise ValueError("Invalid output language preferences")
+            allowed = body.output_languages.model_fields.keys()
+            if any(key not in allowed for key in language_updates):
+                raise ValueError("Unknown output language field")
+            updates["output_languages"] = {
+                **body.output_languages.model_dump(),
+                **{key: value for key, value in language_updates.items() if value is not None},
+            }
         return CreateAIEditPlanRequest.model_validate({**body.model_dump(), **updates})
     except (ValueError, TypeError, KeyError) as exc:
         raise HTTPException(422, detail="I couldn't safely understand the brief. Try a short description of what you want.") from exc
@@ -55,7 +66,16 @@ async def interpret_creation(body: CreateAIEditPlanRequest, context: list[dict])
         "clarification (one short question in the user's language only if an important ambiguity or unsupported "
         "explicit requirement prevents a faithful edit; otherwise null). For vague requests such as 'make it good', "
         "choose reasonable creative defaults and do not ask needless questions. Do not promise virality, "
-        "new footage, caption translation, audio enhancement, music generation or unsupported effects. "
+        "new footage, audio enhancement, music generation or unsupported effects. "
+        "Return output_languages as an object containing only explicitly requested output settings: "
+        "caption_language (original/en/hi/te/ta/kn/ml), overlay_language (en/hi/te/ta/kn/ml), "
+        "overlay_request (short description of requested title/hook/end text; preserve exact wording if supplied), "
+        "voiceover_language (en/hi/te/ta/kn/ml), voiceover_tone (natural/energetic/calm/professional), "
+        "original_audio (preserve/duck/mute). The preferred UI locale is NEVER an output language preference. "
+        "Only set overlay_request or voiceover_language when specifically requested; if an output language is "
+        "unclear, use the original speech for captions, and ask for clarification for narration or overlays. "
+        "If subtitles are requested, set include_captions=true. Do not translate literal requested overlay text "
+        "into the English objective; preserve it verbatim in overlay_request. "
         "Do not confuse target duration and a timestamp. Never invent footage or change the user's meaning."
     )
     try:
@@ -67,7 +87,7 @@ async def interpret_creation(body: CreateAIEditPlanRequest, context: list[dict])
                       "response_format": {"type": "json_object"},
                       "messages": [{"role": "system", "content": prompt},
                                    {"role": "user", "content": json.dumps(
-                                       {"locale": body.locale, "brief": body.objective, "sources": context},
+                                       {"locale": body.locale, "brief": body.objective, "sources": context, "existing_output_preferences": body.output_languages.model_dump()},
                                        ensure_ascii=False)}]},
             )
         await record_response(ticket, response, model=model)

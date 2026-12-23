@@ -30,6 +30,7 @@ class ConstrainedEditOperation(BaseModel):
         "remove_clip",
         "set_clip_properties",
         "update_caption",
+        "translate_caption",
         "remove_caption",
         "remove_speaker_ripple",
         "replace_broll",

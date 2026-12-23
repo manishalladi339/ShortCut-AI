@@ -14,6 +14,7 @@ from db.mongo import get_db
 from models.ai_plan import AIEditPlanOut, ApplyAIEditPlanRequest, CreateAIEditPlanRequest
 from models.project_state import ProjectStateOut
 from services.ai_edit_planner import build_plan
+from services.output_languages import prepare_output_languages
 from services.creator_memory import refresh_creator_memory
 from services.apply_ai_plan import apply_plan
 from services.music_ducking import apply_music_ducking_policy
@@ -82,6 +83,7 @@ async def create_ai_edit_plan(
             ).to_list(12)
             body = await interpret_creation(body, sources)
         plan = await build_plan(project=project, user_id=user["id"], state=state, body=body)
+        await prepare_output_languages(plan, state, body.output_languages)
     apply_music_ducking_policy(plan, body)
     plan["evaluation"] = evaluate_plan(plan)
     await db.ai_edit_plans.insert_one(plan.copy())
