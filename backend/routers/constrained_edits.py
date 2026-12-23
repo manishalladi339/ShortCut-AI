@@ -78,8 +78,9 @@ async def create_constrained_edit(
                 instruction=instruction, scope_start_sec=body.scope_start_sec,
                 scope_end_sec=body.scope_end_sec,
             )
+            language_cache = {}
             if language_revision is not None:
-                additional_intents, additional_operations = language_revision
+                additional_intents, additional_operations, language_cache = language_revision
             else:
                 additional_intents, additional_operations = await build_semantic_broll_replacements(
                     project_id=project_id,
@@ -106,6 +107,7 @@ async def create_constrained_edit(
     proposal = {
         "id": str(uuid.uuid4()),
         **proposal,
+        **language_cache,
         "instruction": body.instruction,
         "normalized_instruction": instruction if localized_interpretation else None,
         "localized_interpretation": localized_interpretation,

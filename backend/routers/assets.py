@@ -30,7 +30,7 @@ router = APIRouter(prefix="/assets", tags=["assets"])
 
 
 def _to_out(doc: dict, refresh_download_url: bool = True) -> AssetOut:
-    if refresh_download_url and doc.get("upload_status") == UploadStatus.uploaded.value:
+    if refresh_download_url and doc.get("upload_status") == UploadStatus.uploaded.value and not (doc.get("media_metadata") or {}).get("generated_voiceover"):
         doc = {**doc, "download_url": get_storage().presign_download(doc["storage_key"])}
     return AssetOut(**{k: v for k, v in doc.items() if k != "_id"})
 

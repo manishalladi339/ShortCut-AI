@@ -113,3 +113,19 @@ async def record_response(ticket, response, *, model: str, audio_seconds=None):
         )
     except Exception:
         log.exception("Unable to record provider usage; reservation retained")
+
+async def record_realtime_response(ticket, *, response_id: str | None, usage: dict, status: str):
+    """Record the provider-reported usage; no fabricated rate for new models."""
+    if ticket is None:
+        return
+    key, request_id = ticket
+    try:
+        await get_db().ai_project_budgets.update_one(
+            {"_id": key, "calls.id": request_id},
+            {"$set": {"calls.$.status": status,
+                      "calls.$.provider_usage": usage,
+                      "calls.$.estimated_usd": None,
+                      "calls.$.provider_request_id": response_id}},
+        )
+    except Exception:
+        log.exception("Unable to record realtime usage; reservation retained")

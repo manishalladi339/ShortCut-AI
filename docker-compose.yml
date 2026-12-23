@@ -41,6 +41,9 @@ services:
       EDIT_INTENT_MODEL: ${EDIT_INTENT_MODEL:-}
       NARRATIVE_PROVIDER: ${NARRATIVE_PROVIDER:-auto}
       NARRATIVE_MODEL: ${NARRATIVE_MODEL:-gpt-6.1-terra}
+      VOICEOVER_ENABLED: ${VOICEOVER_ENABLED:-false}
+      VOICEOVER_MODEL: ${VOICEOVER_MODEL:-gpt-realtime-2.1-mini}
+      VOICEOVER_VOICE: ${VOICEOVER_VOICE:-marin}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_API_BASE: ${OPENAI_API_BASE:-https://api.openai.com/v1}
     ports:

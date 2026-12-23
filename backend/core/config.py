@@ -144,6 +144,9 @@ class Settings:
     NARRATIVE_PROVIDER: str = os.environ.get("NARRATIVE_PROVIDER", "deterministic")
     NARRATIVE_MODEL: str = os.environ.get("NARRATIVE_MODEL", "gpt-6.1-terra")
     AI_PLANNER_TIMEOUT_SEC: int = int(os.environ.get("AI_PLANNER_TIMEOUT_SEC", "120"))
+    VOICEOVER_ENABLED: bool = os.environ.get("VOICEOVER_ENABLED", "false").lower() == "true"
+    VOICEOVER_MODEL: str = os.environ.get("VOICEOVER_MODEL", "gpt-realtime-2.1-mini")
+    VOICEOVER_VOICE: str = os.environ.get("VOICEOVER_VOICE", "marin")
     OPENAI_API_KEY: str = os.environ.get("OPENAI_API_KEY", "")
     OPENAI_API_BASE: str = os.environ.get(
         "OPENAI_API_BASE", "https://api.openai.com/v1"

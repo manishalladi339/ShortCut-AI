@@ -102,6 +102,7 @@ def _cue_override(
 
     position = str(style.get("vertical_position") or "default").lower()
     y_ratio = {
+        "voiceover_label": 0.08,
         "top": 0.19,
         "higher": 0.76,
         "default": 0.86,

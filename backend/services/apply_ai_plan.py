@@ -114,6 +114,7 @@ async def apply_plan(
             "add_clip",
             "add_broll_overlay",
             "add_music_bed",
+            "add_voiceover",
         }
     }
     assets = {}
@@ -148,6 +149,7 @@ async def apply_plan(
             "add_clip",
             "add_broll_overlay",
             "add_music_bed",
+            "add_voiceover",
             "add_caption",
         }:
             raise HTTPException(
@@ -196,7 +198,7 @@ async def apply_plan(
         )
         if operation_type == "add_broll_overlay":
             expected_kind = "overlay"
-        elif operation_type == "add_music_bed":
+        elif operation_type in {"add_music_bed", "add_voiceover"}:
             expected_kind = "audio"
         else:
             expected_kind = "video"
@@ -257,7 +259,7 @@ async def apply_plan(
             touched_video_tracks.add(key)
 
         asset = assets[payload["asset_id"]]
-        if operation_type == "add_music_bed":
+        if operation_type in {"add_music_bed", "add_voiceover"}:
             if asset["kind"] != "audio":
                 raise HTTPException(
                     status_code=422,

@@ -185,7 +185,7 @@ def evaluate_plan(plan: dict) -> dict:
 
         elif operation_type == "add_caption":
             style = payload.get("style") or {}
-            if style.get("source") != "transcript":
+            if style.get("source") not in {"transcript", "generated_overlay", "voiceover_disclosure"}:
                 grounded = False
 
     story_beats = plan.get("story_beats") or []
