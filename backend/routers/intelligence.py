@@ -30,6 +30,8 @@ async def _owned_ready_asset(asset_id: str, user_id: str) -> dict:
             status_code=404,
             detail={"error": {"code": "resource.not_found", "message": "Asset not found"}},
         )
+    if asset.get("purpose") == "reference":
+        raise HTTPException(422, detail="Reference videos are analyzed only for style, never as source footage.")
     if asset.get("processing_status") != "ready":
         raise HTTPException(
             status_code=409,

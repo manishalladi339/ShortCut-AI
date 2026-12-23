@@ -124,6 +124,7 @@ async def apply_plan(
                 "id": {"$in": list(asset_ids)},
                 "user_id": user_id,
                 "processing_status": "ready",
+                "purpose": {"$ne": "reference"},
             },
             {"_id": 0, "id": 1, "kind": 1, "duration_sec": 1},
         ).to_list(len(asset_ids))

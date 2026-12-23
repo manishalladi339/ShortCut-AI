@@ -78,7 +78,7 @@ async def create_ai_edit_plan(
             if not settings.OPENAI_API_KEY:
                 raise HTTPException(503, detail="AI is not configured. Quick Cut is still available.")
             sources = await db.assets.find(
-                {"project_id": project_id, "user_id": user["id"], "processing_status": "ready"},
+                {"project_id": project_id, "user_id": user["id"], "processing_status": "ready", "purpose": {"$ne": "reference"}},
                 {"_id": 0, "filename": 1, "kind": 1, "duration_sec": 1},
             ).to_list(12)
             body = await interpret_creation(body, sources)

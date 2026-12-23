@@ -37,7 +37,7 @@ async def compile_render_plan(
     assets = {}
     if asset_ids:
         docs = await db.assets.find(
-            {"id": {"$in": list(asset_ids)}, "user_id": user_id},
+            {"id": {"$in": list(asset_ids)}, "user_id": user_id, "purpose": {"$ne": "reference"}},
             {"_id": 0},
         ).to_list(len(asset_ids))
         assets = {doc["id"]: doc for doc in docs}

@@ -117,7 +117,7 @@ async def build_plan(
 
     asset_ids = [record["asset_id"] for record in records]
     asset_docs = await db.assets.find(
-        {"id": {"$in": asset_ids}, "user_id": user_id},
+        {"id": {"$in": asset_ids}, "user_id": user_id, "purpose": {"$ne": "reference"}},
         {
             "_id": 0,
             "id": 1,
@@ -132,6 +132,9 @@ async def build_plan(
         },
     ).to_list(len(asset_ids))
     assets = {asset["id"]: asset for asset in asset_docs}
+    records = [record for record in records if record["asset_id"] in assets]
+    if not records:
+        raise HTTPException(409, detail="Analyze your original footage first; a reference is not source footage.")
     if body.locale:
         records = [r for r in records if r.get("asset_id") in assets and
                    r.get("analysis_signature") == analysis_signature(assets[r["asset_id"]])]

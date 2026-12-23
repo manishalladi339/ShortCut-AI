@@ -90,6 +90,7 @@ class AIEditPlanOut(BaseModel):
     creator_memory_confidence: dict[str, float] = Field(default_factory=dict)
     creator_memory_evidence_count: int = Field(default=0, ge=0)
     audience_profile: dict[str, Any] = Field(default_factory=dict)
+    reference_style: dict[str, Any] = Field(default_factory=dict)
     output_languages: OutputLanguagePreferences = Field(default_factory=OutputLanguagePreferences)
     output_copy: dict[str, Any] = Field(default_factory=dict)
     narrative_summary: str = ""
@@ -121,6 +122,7 @@ class ApplyAIEditPlanRequest(BaseModel):
 
 class CreateAIEditPlanRequest(BaseModel):
     objective: str | None = Field(default=None, max_length=2000)
+    reference_asset_id: str | None = Field(default=None, max_length=120)
     locale: Literal["en", "hi", "te", "ta", "kn", "ml"] | None = None
     output_languages: OutputLanguagePreferences = Field(default_factory=OutputLanguagePreferences)
     target_audience: str | None = Field(default=None, max_length=500)

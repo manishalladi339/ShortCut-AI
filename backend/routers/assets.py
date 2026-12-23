@@ -71,6 +71,7 @@ async def presign_upload(
         "filename": body.filename,
         "mime_type": body.mime_type,
         "kind": body.kind.value,
+        "purpose": body.purpose,
         "size_bytes": body.size_bytes,
         "duration_sec": None,
         "width": None,
@@ -126,6 +127,10 @@ async def confirm_upload(
             status_code=400,
             detail={"error": {"code": "asset.empty", "message": "Uploaded file is empty"}},
         )
+    if doc.get("purpose") == "reference" and actual_size > 150 * 1024 * 1024:
+        storage.delete(doc["storage_key"])
+        await db.assets.delete_one({"id": asset_id, "user_id": user["id"]})
+        raise HTTPException(422, detail="Reference video exceeds 150 MB")
     try:
         await enforce_confirmed_upload_size(
             user_id=user["id"],
@@ -170,11 +175,14 @@ async def list_assets(
     project_id: str | None = None,
     q: str | None = None,
     tag: str | None = None,
+    include_references: bool = False,
     limit: int = Query(default=20, ge=1, le=100),
     user: dict = Depends(get_current_user),
 ) -> AssetListOut:
     db = get_db()
     query: dict = {"user_id": user["id"]}
+    if not include_references:
+        query["purpose"] = {"$ne": "reference"}
     if kind:
         query["kind"] = kind.value
     if project_id:

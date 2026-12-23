@@ -139,8 +139,12 @@ async def process_one() -> bool:
                 )
             except ValueError as exc:
                 raise MediaProbeError(str(exc)) from exc
+            if asset.get("purpose") == "reference":
+                duration = float(metadata.get("duration_sec") or 0)
+                if not 1 <= duration <= 90 or not metadata.get("width") or not metadata.get("height"):
+                    raise MediaProbeError("Reference beta requires a 1–90 second video")
             await _progress(job, 45)
-            derivatives = generate_derivatives(
+            derivatives = {} if asset.get("purpose") == "reference" else generate_derivatives(
                 source_path=local_path,
                 asset=asset,
                 storage=get_storage(),

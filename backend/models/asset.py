@@ -1,8 +1,8 @@
 """Asset Pydantic schemas."""
 from datetime import datetime
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from models.common import AssetKind, UploadStatus
 
@@ -14,6 +14,17 @@ class PresignUploadBody(BaseModel):
     size_bytes: int = Field(ge=1, le=5 * 1024 * 1024 * 1024)
     project_id: Optional[str] = None
     tags: List[str] = Field(default_factory=list)
+    purpose: Literal["source", "reference"] = "source"
+    reference_rights_confirmed: bool = False
+
+    @model_validator(mode="after")
+    def validate_reference(self):
+        if self.purpose == "reference":
+            if self.kind != AssetKind.video or not self.project_id or not self.reference_rights_confirmed:
+                raise ValueError("Reference must be a project video with confirmed rights to analyze")
+            if self.size_bytes > 150 * 1024 * 1024:
+                raise ValueError("Reference beta supports video files up to 150 MB")
+        return self
 
 
 class PresignUploadOut(BaseModel):
@@ -43,6 +54,7 @@ class AssetOut(BaseModel):
     kind: AssetKind
     size_bytes: int
 
+    purpose: Literal["source", "reference"] = "source"
     duration_sec: Optional[float] = None
     width: Optional[int] = None
     height: Optional[int] = None

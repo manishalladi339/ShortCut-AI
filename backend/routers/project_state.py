@@ -169,6 +169,8 @@ async def _validate_add_clip_asset(
     )
     if not asset:
         raise _error("edit.asset_not_found", "Asset not found", 404)
+    if asset.get("purpose") == "reference":
+        raise _error("edit.reference_only", "Reference video cannot be added to a timeline")
     if asset.get("processing_status") != "ready":
         raise _error("edit.asset_not_ready", "Asset is still processing", 409)
 
@@ -546,7 +548,7 @@ async def quick_cut(
     rows = await db.assets.find({
         "id": {"$in": body.asset_ids}, "project_id": project_id,
         "user_id": user["id"], "kind": "video", "processing_status": "ready",
-        "upload_status": "uploaded",
+        "upload_status": "uploaded", "purpose": {"$ne": "reference"},
     }, {"_id": 0}).to_list(len(body.asset_ids))
     by_id = {row["id"]: row for row in rows}
     if len(by_id) != len(body.asset_ids):
