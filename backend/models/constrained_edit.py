@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, model_validator
 
 class CreateConstrainedEditRequest(BaseModel):
     instruction: str = Field(min_length=2, max_length=1200)
+    sequence_id: str | None = Field(default=None, max_length=120)
     locale: Literal["en", "hi", "te", "ta", "kn", "ml"] | None = None
     scope_start_sec: float | None = Field(default=None, ge=0, le=7200)
     scope_end_sec: float | None = Field(default=None, gt=0, le=7200)

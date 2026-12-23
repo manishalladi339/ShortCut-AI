@@ -22,6 +22,7 @@ from services.music_ducking import apply_music_ducking_policy
 from services.planner_evaluation import evaluate_plan
 from services.rate_limit import enforce_rate_limit
 from services.usage_limits import enforce_daily_ai_plan_limit
+from services.repurpose import generate_repurpose_sequences
 
 router = APIRouter(prefix="/projects", tags=["ai-planner"])
 
@@ -83,6 +84,10 @@ async def create_ai_edit_plan(
                 {"_id": 0, "filename": 1, "kind": 1, "duration_sec": 1},
             ).to_list(12)
             body = await interpret_creation(body, sources)
+        if body.reel_count > 1:
+            raise HTTPException(409, detail={"error": {
+                "code": "planner.repurpose_requested", "message": "Create separate reels from one long video.",
+                "reel_count": body.reel_count, "repurpose_request": body.model_dump(mode="json")}})
         reference = await load_reference_style(user["id"], body.reference_asset_id) if body.reference_asset_id else None
         if reference:
             plan = await build_plan(project=project, user_id=user["id"], state=state, body=body, reference_style=reference)
@@ -175,3 +180,28 @@ async def get_project_ai_usage(project_id: str, user: dict = Depends(get_current
             "reserved_cents": row.get("reserved_cents", 0),
             "reservation_limit_cents": settings.AI_PROJECT_RESERVATION_CENTS,
             "is_invoice_total": False}
+
+
+@router.post("/{project_id}/repurpose", response_model=ProjectStateOut)
+async def repurpose_long_video(
+    project_id: str, body: CreateAIEditPlanRequest, user: dict = Depends(get_current_user),
+) -> ProjectStateOut:
+    """Create one editable sequence per distinct, grounded spoken highlight."""
+    if not settings.AI_FEATURES_ENABLED or not settings.OPENAI_API_KEY:
+        raise HTTPException(503, detail="AI repurposing is not configured.")
+    await enforce_rate_limit(scope="ai.repurpose", key=user["id"], limit=settings.AI_PLAN_RATE_LIMIT,
+                             window_seconds=settings.EXPENSIVE_ACTION_RATE_WINDOW_SEC)
+    db = get_db()
+    project = await db.projects.find_one({"id": project_id, "user_id": user["id"], "archived": False}, {"_id":0})
+    if not project:
+        raise HTTPException(404, detail="Project not found")
+    from routers.project_state import _get_or_create_state
+    state = await _get_or_create_state(project_id,user["id"])
+    # Idempotent recovery after a lost response. Never overwrite a prior edit.
+    if any((s.get("metadata") or {}).get("repurpose") for s in state["sequences"]):
+        return ProjectStateOut(**state)
+    if any(t.get("clips") or s.get("captions") for s in state["sequences"] for t in s["tracks"]):
+        raise HTTPException(409,detail="Start a new project to repurpose a long video.")
+    with project_ai_scope(user["id"],project_id):
+        candidate = await generate_repurpose_sequences(project,state,body,user["id"])
+    return ProjectStateOut(**candidate)

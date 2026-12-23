@@ -49,6 +49,10 @@ async def create_constrained_edit(
     user: dict = Depends(get_current_user),
 ) -> ConstrainedEditProposalOut:
     state = await _get_or_create_state(project_id, user["id"])
+    if body.sequence_id:
+        if not any(s["id"] == body.sequence_id for s in state["sequences"]):
+            raise _error("edit.sequence_not_found", "Sequence not found",404)
+        state = {**state,"active_sequence_id":body.sequence_id}
     instruction = body.instruction
     localized_interpretation = None
     try:
@@ -62,7 +66,8 @@ async def create_constrained_edit(
             )
             sequence = next((s for s in state.get("sequences", []) if s.get("id") == state.get("active_sequence_id")), {})
             prior = await get_db().ai_constrained_edit_proposals.find_one(
-                {"project_id": project_id, "user_id": user["id"], "status": "applied"},
+                {"project_id": project_id, "user_id": user["id"], "status": "applied",
+                 **({"sequence_id":body.sequence_id} if body.sequence_id else {})},
                 {"_id": 0, "instruction": 1, "normalized_instruction": 1}, sort=[("updated_at", -1)],
             )
             context = {"tracks": [{"kind": t.get("kind"), "clip_count": len(t.get("clips", []))}
@@ -108,6 +113,7 @@ async def create_constrained_edit(
         "id": str(uuid.uuid4()),
         **proposal,
         **language_cache,
+        "sequence_id":state["active_sequence_id"],
         "instruction": body.instruction,
         "normalized_instruction": instruction if localized_interpretation else None,
         "localized_interpretation": localized_interpretation,

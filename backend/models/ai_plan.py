@@ -123,6 +123,7 @@ class ApplyAIEditPlanRequest(BaseModel):
 class CreateAIEditPlanRequest(BaseModel):
     objective: str | None = Field(default=None, max_length=2000)
     reference_asset_id: str | None = Field(default=None, max_length=120)
+    reel_count: int = Field(default=1, ge=1, le=20)
     locale: Literal["en", "hi", "te", "ta", "kn", "ml"] | None = None
     output_languages: OutputLanguagePreferences = Field(default_factory=OutputLanguagePreferences)
     target_audience: str | None = Field(default=None, max_length=500)

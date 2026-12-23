@@ -137,6 +137,7 @@ class Sequence(BaseModel):
     timebase: Timebase = Field(default_factory=Timebase)
     tracks: list[Track] = Field(default_factory=list)
     captions: list[CaptionCue] = Field(default_factory=list)
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def ids_unique(self) -> "Sequence":

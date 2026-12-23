@@ -78,7 +78,7 @@ class Settings:
         os.environ.get("MAX_DAILY_INTELLIGENCE_JOBS_FREE", "20")
     )
     MAX_DAILY_RENDER_JOBS_FREE: int = int(
-        os.environ.get("MAX_DAILY_RENDER_JOBS_FREE", "10")
+        os.environ.get("MAX_DAILY_RENDER_JOBS_FREE", "10" if ENVIRONMENT == "production" else "40")
     )
     MAX_DAILY_AI_PLANS_FREE: int = int(
         os.environ.get("MAX_DAILY_AI_PLANS_FREE", "30")
