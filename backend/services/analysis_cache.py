@@ -1,0 +1,36 @@
+"""Versioned per-asset stage cache. Never share results across users."""
+from __future__ import annotations
+
+import hashlib
+import json
+
+from core.config import settings
+from core.security import utc_now
+from db.mongo import get_db
+
+
+def analysis_signature(asset: dict) -> str:
+    values = ["v2", asset.get("id"), asset.get("storage_key"),
+              asset.get("size_bytes"), settings.TRANSCRIPTION_MODEL,
+              settings.TRANSCRIPTION_PROVIDER, settings.VISION_MODEL,
+              settings.VISION_PROVIDER, settings.MAX_VISION_FRAMES,
+              settings.EMBEDDING_MODEL, settings.EMBEDDING_PROVIDER,
+              settings.SCENE_DETECTION_THRESHOLD]
+    return hashlib.sha256(json.dumps(values, default=str).encode()).hexdigest()
+
+
+class AnalysisCache:
+    def __init__(self, asset: dict, user_id: str):
+        self.key = user_id + ":" + analysis_signature(asset)
+
+    async def run(self, stage: str, producer):
+        db = get_db()
+        doc = await db.ai_analysis_stage_cache.find_one({"_id": self.key}, {stage: 1})
+        if doc and stage in doc:
+            return doc[stage]
+        value = await producer()
+        await db.ai_analysis_stage_cache.update_one(
+            {"_id": self.key}, {"$set": {stage: value, "updated_at": utc_now()}},
+            upsert=True,
+        )
+        return value

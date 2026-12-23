@@ -258,6 +258,11 @@ class OpenAINarrativeProvider:
         return result
 
 
+def narrative_is_deterministic() -> bool:
+    provider = settings.NARRATIVE_PROVIDER.lower()
+    return provider == 'deterministic' or (provider == 'auto' and not settings.OPENAI_API_KEY)
+
+
 async def structure_narrative(
     *,
     objective: str,
@@ -267,7 +272,7 @@ async def structure_narrative(
     project_intelligence: dict | None = None,
 ) -> dict:
     provider = settings.NARRATIVE_PROVIDER.lower()
-    if provider == "deterministic":
+    if narrative_is_deterministic():
         return deterministic_structure(
             objective=objective,
             project=project,
@@ -275,7 +280,7 @@ async def structure_narrative(
             target_audience=target_audience,
             project_intelligence=project_intelligence,
         )
-    if provider == "openai":
+    if provider in {"openai", "auto"}:
         return await OpenAINarrativeProvider().structure(
             objective=objective,
             project=project,

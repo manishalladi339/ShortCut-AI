@@ -27,7 +27,8 @@ from services.highlight_scoring import (
     heuristic_highlight_score,
     select_non_overlapping,
 )
-from services.narrative_planning import structure_narrative
+from services.narrative_planning import structure_narrative, narrative_is_deterministic
+from services.analysis_cache import analysis_signature
 from services.multi_asset_director import (
     build_director_brief,
     select_multi_asset_candidates,
@@ -261,7 +262,7 @@ async def build_plan(
 
     narrative = (
         chronological_visual_narrative(chosen, assets)
-        if visual_only and settings.NARRATIVE_PROVIDER.lower() == 'deterministic' else await structure_narrative(
+        if visual_only and narrative_is_deterministic() else await structure_narrative(
             objective=objective,
             project=project,
             candidates=chosen,

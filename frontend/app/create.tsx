@@ -33,6 +33,7 @@ export default function CreateVideo() {
   const [idea,setIdea]=useState(""); const [change,setChange]=useState("");
   const [proposal,setProposal]=useState<ConstrainedEditProposal|null>(null);
   const [phase,setPhase]=useState<CopyKey|null>(null); const [error,setError]=useState("");
+  const [clarification,setClarification]=useState<{kind:"create"|"change",question:string}|null>(null);
   const [result,setResult]=useState<ExportArtifact|null>(null); const [state,setState]=useState<ProjectState|null>(null);
   const [undoVersion,setUndoVersion]=useState<number|null>(null);
   const [loading,setLoading]=useState(Boolean(params.id));
@@ -67,7 +68,7 @@ export default function CreateVideo() {
   async function create(mode:"ai"|"basic"|"render"){
     if(busy||inFlight.current)return;
     inFlight.current=true;
-    setError("");setProposal(null);setPhase("upload");
+    setError("");setProposal(null);setClarification(null);setPhase("upload");
     let projectId=id;
     try {
       if(!projectId){
@@ -122,12 +123,12 @@ export default function CreateVideo() {
         setState(s);
       }
       await render(projectId,s);
-    } catch(e){setError(message(e)); if(projectId)void assetsApi.list({project_id:projectId,limit:100}).then(r=>setAssets(r.items)).catch(()=>{});} finally{inFlight.current=false;setPhase(null);}
+    } catch(e){if((e as {code?:string})?.code==="ai.clarification_required")setClarification({kind:"create",question:message(e)});else setError(message(e)); if(projectId)void assetsApi.list({project_id:projectId,limit:100}).then(r=>setAssets(r.items)).catch(()=>{});} finally{inFlight.current=false;setPhase(null);}
   }
   async function prepareChange(){
     if(!id||!change.trim()||busy)return;
-    setError("");setPhase("plan");setProposal(null);
-    try{setProposal(await constrainedEditsApi.create(id,{instruction:change.trim(),locale:locale??undefined}));}catch(e){setError(message(e));}finally{setPhase(null);}
+    setError("");setClarification(null);setPhase("plan");setProposal(null);
+    try{setProposal(await constrainedEditsApi.create(id,{instruction:change.trim(),locale:locale??undefined}));}catch(e){if((e as {code?:string})?.code==="ai.clarification_required")setClarification({kind:"change",question:message(e)});else setError(message(e));}finally{setPhase(null);}
   }
   async function applyChange(){
     if(!id||!proposal||busy)return;
@@ -156,6 +157,7 @@ export default function CreateVideo() {
         {assets.map(a=><View key={a.id} style={{flexDirection:"row",alignItems:"center",gap:12}}><Text style={{flex:1,color:colors.textMedium}}>{a.processing_status==="ready"?"✓":"·"} {a.filename}</Text><Pressable disabled={busy} onPress={async()=>{try{await assetsApi.remove(a.id);setAssets(old=>old.filter(x=>x.id!==a.id));}catch(e){setError(message(e));}}}><Text style={{color:colors.aiAccent}}>{t("remove")}</Text></Pressable></View>)}
         <Text style={[typography.bodyMed,{color:colors.textHigh}]}>{t("idea")}</Text>
         <TextInput testID="create-idea" value={idea} onChangeText={setIdea} editable={!busy} multiline maxLength={1800} placeholder={t("placeholder")} placeholderTextColor={colors.textLow} style={{color:colors.textHigh,backgroundColor:colors.surface1,padding:16,borderRadius:14,minHeight:100,fontSize:17,textAlignVertical:"top"}}/>
+        {clarification?.kind==="create"&&<View style={{padding:14,borderRadius:12,backgroundColor:colors.surface1,gap:6}}><Text style={{color:colors.textHigh,fontSize:16}}>{clarification.question}</Text><Text style={{color:colors.textMedium}}>{t("idea")}</Text></View>}
         <Button testID="create-ai-button" label={t("automatic")} disabled={busy} onPress={()=>create("ai")}/>
         <Button testID="create-basic-button" label={t("basic")} variant="secondary" disabled={busy} onPress={()=>create("basic")}/>
         <Text style={{color:colors.textMedium}}>{t("basicHelp")}</Text>
@@ -173,6 +175,7 @@ export default function CreateVideo() {
       {hasEdit&&<>
         <Text style={[typography.h3,{color:colors.textHigh}]}>{t("change")}</Text>
         <TextInput value={change} onChangeText={setChange} editable={!busy} placeholder={t("change")} placeholderTextColor={colors.textLow} style={{backgroundColor:colors.surface1,color:colors.textHigh,padding:16,borderRadius:12,fontSize:17}}/>
+        {clarification?.kind==="change"&&<View style={{padding:14,borderRadius:12,backgroundColor:colors.surface1}}><Text style={{color:colors.textHigh,fontSize:16}}>{clarification.question}</Text></View>}
         <Button label={t("proposal")} variant="secondary" disabled={busy||!change.trim()} onPress={prepareChange}/>
         {proposal&&<View style={{gap:10,padding:14,backgroundColor:colors.surface1,borderRadius:12}}>{proposal.localized_interpretation&&<Text style={{color:colors.textHigh,fontSize:16}}>{proposal.localized_interpretation}</Text>}<Text style={{color:colors.textMedium}}>{proposal.summary}</Text><Button label={t("apply")} disabled={busy||!proposal.operations.length} onPress={applyChange}/></View>}
         {undoVersion!==null&&<Button label={t("undo")} variant="secondary" disabled={busy} onPress={undo}/>}

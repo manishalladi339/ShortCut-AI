@@ -46,7 +46,7 @@ jobs:
           ffmpeg -version | head -n 1
 
       - name: Install integration-test client dependencies
-        run: python -m pip install pytest requests pydantic httpx python-dotenv boto3
+        run: python -m pip install pytest requests pydantic httpx python-dotenv boto3 motor pymongo pyjwt passlib bcrypt fastapi
 
       - name: Run API integration tests
         env:

@@ -32,6 +32,8 @@ def representative_times(
     duration_sec: float | None,
     max_frames: int,
 ) -> list[float]:
+    if max_frames <= 0:
+        return []
     times: list[float] = []
     for scene in scenes:
         start = float(scene.get("start") or 0.0)
@@ -44,6 +46,10 @@ def representative_times(
         if duration_sec is not None:
             timestamp = min(timestamp, max(0.0, float(duration_sec) - 0.05))
         times.append(max(0.0, timestamp))
+
+    if len(times) <= 1 and duration_sec and duration_sec >= 8 and max_frames > 1:
+        count = min(max_frames, max(2, int(duration_sec / 5)))
+        times = [(i + 0.5) * float(duration_sec) / count for i in range(count)]
 
     if not times and duration_sec and duration_sec > 0:
         times = [min(float(duration_sec) / 2.0, max(0.0, float(duration_sec) - 0.05))]

@@ -79,6 +79,7 @@ export interface AIEditPlan {
 
 export interface CreateAIEditPlanPayload {
   objective?: string;
+  locale?: "en" | "hi" | "te" | "ta" | "kn" | "ml";
   target_audience?: string;
   director_mode?: "standard" | "multi_asset";
   target_duration_sec?: number;

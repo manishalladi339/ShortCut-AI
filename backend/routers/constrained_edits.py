@@ -71,14 +71,15 @@ async def create_constrained_edit(
                        "scope_start_sec": body.scope_start_sec, "scope_end_sec": body.scope_end_sec}
             with project_ai_scope(user["id"], project_id):
                 instruction, localized_interpretation = await interpret_edit(body.instruction, body.locale, context=context)
-        additional_intents, additional_operations = await build_semantic_broll_replacements(
-            project_id=project_id,
-            user_id=user["id"],
-            state=state,
-            instruction=instruction,
-            scope_start_sec=body.scope_start_sec,
-            scope_end_sec=body.scope_end_sec,
-        )
+        with project_ai_scope(user["id"], project_id):
+            additional_intents, additional_operations = await build_semantic_broll_replacements(
+                project_id=project_id,
+                user_id=user["id"],
+                state=state,
+                instruction=instruction,
+                scope_start_sec=body.scope_start_sec,
+                scope_end_sec=body.scope_end_sec,
+            )
         proposal = build_constrained_proposal(
             project_id=project_id,
             user_id=user["id"],

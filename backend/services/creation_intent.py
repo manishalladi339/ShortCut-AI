@@ -19,7 +19,7 @@ def apply_brief(body: CreateAIEditPlanRequest, content: str) -> CreateAIEditPlan
             raise ValueError("Expected a JSON object")
         question = data.get("clarification")
         if isinstance(question, str) and question.strip():
-            raise HTTPException(422, detail=question.strip()[:400])
+            raise HTTPException(422, detail={"error": {"code": "ai.clarification_required", "message": question.strip()[:400]}})
         updates = {}
         objective = data.get("objective")
         if not isinstance(objective, str) or not objective.strip():

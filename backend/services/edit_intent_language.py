@@ -83,7 +83,7 @@ async def interpret_edit(instruction: str, locale: str, *, context: dict | None 
         data = json.loads(content)
         if isinstance(data, dict) and data.get('instruction') == '' and isinstance(data.get('interpretation'), str):
             from fastapi import HTTPException
-            raise HTTPException(422, detail=data['interpretation'][:400])
+            raise HTTPException(422, detail={"error": {"code": "ai.clarification_required", "message": data['interpretation'][:400]}})
         return parse_interpretation(content)
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
         raise ValueError("The multilingual AI could not safely prepare this edit. Try a simpler request or check your API configuration.") from exc

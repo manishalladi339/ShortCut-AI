@@ -15,6 +15,7 @@ from models.job import JobStatus, JobType
 from services import job_service
 from services.audio_extract import extract_mono_16k, has_audio_stream, is_digital_silence
 from services.ai_meter import project_ai_scope
+from services.analysis_cache import AnalysisCache, analysis_signature
 from services.broll_planning import visual_text
 from services.beat_detection import estimate_beat_grid
 from services.embeddings import get_embedding_provider
@@ -172,6 +173,7 @@ async def process_one() -> bool:
             return True
         await db.media_intelligence.update_one({"id": intelligence_id}, {"$set": {"status": "running", "updated_at": utc_now()}})
 
+        cache = AnalysisCache(asset, job['user_id'])
         with TemporaryDirectory(prefix="shortcut-intelligence-") as tmp:
             root = Path(tmp)
             suffix = Path(asset["filename"]).suffix
@@ -194,7 +196,7 @@ async def process_one() -> bool:
                             logger.warning("rhythm detection skipped: %s", exc)
                         beat_grid = estimate_beat_grid([event["time"] for event in rhythm_events])
                         await _progress(job, 40)
-                        transcript = await get_transcription_provider().transcribe(audio)
+                        transcript = await cache.run('transcript', lambda: get_transcription_provider().transcribe(audio))
                 scenes, visual_observations = [], []
                 if asset["kind"] == "video":
                     await _progress(job, 55)
@@ -202,18 +204,19 @@ async def process_one() -> bool:
                     await _progress(job, 65)
                     frames = extract_frames(source, root / "frames", scenes=scenes, duration_sec=asset.get("duration_sec"), max_frames=settings.MAX_VISION_FRAMES)
                     if frames:
-                        visual_observations = await get_vision_provider().analyze_frames(frames)
+                        visual_observations = await cache.run('vision', lambda: get_vision_provider().analyze_frames(frames))
 
         words = _normalize_words(transcript.get("words") or [])
         segments = _normalize_segments(transcript.get("segments") or [])
         semantic_units = build_semantic_units(segments=segments, scenes=scenes, split_on_speaker=True)
         await _progress(job, 80)
         embedder = get_embedding_provider()
-        semantic_vectors = await embedder.embed([unit["text"] for unit in semantic_units]) if semantic_units else []
+        semantic_vectors = await cache.run("semantic_vectors", lambda: embedder.embed([unit["text"] for unit in semantic_units])) if semantic_units else []
         visual_texts = [visual_text(item) for item in visual_observations]
-        visual_vectors = await embedder.embed(visual_texts) if visual_texts else []
+        visual_vectors = await cache.run("visual_vectors", lambda: embedder.embed(visual_texts)) if visual_texts else []
 
         result = {
+            "analysis_signature": analysis_signature(asset),
             "language": transcript.get("language"), "transcript_text": str(transcript.get("text") or "").strip(),
             "words": words, "segments": segments, "speakers": transcript.get("speakers") or [], "diarized": bool(transcript.get("diarized")),
             "scenes": scenes, "silences": silences, "rhythm_events": rhythm_events, "beat_grid": beat_grid, "visual_observations": visual_observations, "visual_vectors": visual_vectors,
