@@ -1,0 +1,46 @@
+import json
+import pytest
+from models.ai_plan import CreateAIEditPlanRequest
+from services.creation_intent import apply_brief
+from services.repurpose import candidate_windows, normalize_segments, select_distinct, validate_rank, create_sequence
+
+
+def test_interpreter_distinguishes_reel_count_from_clip_count():
+    body=CreateAIEditPlanRequest(locale="te")
+    result=apply_brief(body,json.dumps({"objective":"Pick ten distinct hooks","reel_count":10,"target_duration_sec":45}))
+    assert result.reel_count==10 and result.target_duration_sec==45 and result.locale=="te"
+    single=apply_brief(body,json.dumps({"objective":"Use ten cuts","reel_count":1}))
+    assert single.reel_count==1
+
+
+def test_rank_rejects_unknown_and_incomplete_ids():
+    rows=[{"id":"a"},{"id":"b"}]
+    assert validate_rank('{"rankings":[{"id":"a","score":90},{"id":"b","score":50}]}',rows)=={"a":.9,"b":.5}
+    for content in ['{"rankings":[{"id":"a","score":90}]}','{"rankings":[{"id":"x","score":90},{"id":"b","score":50}]}',
+                    '{"rankings":[{"id":"a","score":101},{"id":"b","score":50}]}']:
+        with pytest.raises(ValueError):validate_rank(content,rows)
+
+
+def test_select_distinct_refuses_overlap_and_duplicate():
+    rows=[{"id":"a","start":0,"end":30,"text":"why mistakes happen at work","score":.9},
+          {"id":"b","start":10,"end":40,"text":"some different words","score":.8},
+          {"id":"c","start":40,"end":70,"text":"why mistakes happen at work","score":.7},
+          {"id":"d","start":80,"end":110,"text":"cooking rice needs enough water","score":.6}]
+    assert [r["id"] for r in select_distinct(rows,{},10)]==["a","d"]
+
+
+def test_windows_cover_late_content_and_sequence_uses_real_source_timing():
+    rows=[]
+    for i in range(30):
+        rows.append({"start":i*40,"end":i*40+35,"text":f"Why topic {i} matters. Here is a complete explanation with a practical example about this topic."})
+    segments=normalize_segments(rows,1200)
+    windows=candidate_windows(segments,35,1200)
+    assert any(w["start"]>1000 for w in windows)
+    row={**windows[-1],"editorial_score":80}
+    seq=create_sequence(row,{"id":"asset","width":1920,"height":1080},{"id":"analysis","timing_quality":"provider_timestamps"},1,10,CreateAIEditPlanRequest())
+    clip=seq["tracks"][0]["clips"][0]
+    assert clip["asset_id"]=="asset" and clip["source_start"]==round(row["start"]*1000)
+    assert clip["timeline_start"]==0 and clip["duration"]==round(row["end"]*1000)-clip["source_start"]
+    assert seq["captions"][0]["start"]==0
+    assert seq["metadata"]["hook"]==row["hook"]
+    assert seq["metadata"]["requested_count"]==10

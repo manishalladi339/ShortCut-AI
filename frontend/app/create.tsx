@@ -21,6 +21,10 @@ import VideoPreview from "@/src/components/VideoPreview";
 type Picked = { uri: string; name: string; mime: string; size: number; kind: "video" | "image" };
 const pause = (ms:number) => new Promise<void>(resolve => setTimeout(resolve,ms));
 function activeVideo(state:ProjectState) { return state.sequences.find(s=>s.id===state.active_sequence_id)?.tracks.find(t=>t.kind==="video"); }
+function findArtifact(rows:ExportArtifact[],state:ProjectState,sequenceId:string) {
+  const current=rows.filter(x=>x.sequence_id===sequenceId&&x.project_state_version===state.version&&x.status==="completed"&&(x.preview_url||x.download_url));
+  return current.find(x=>Boolean(x.download_url))??current.find(x=>Boolean(x.preview_url))??null;
+}
 function message(error:unknown) { return (error as {message?:string})?.message ?? String(error); }
 async function waitJob(id:string) {
   for(let i=0;i<450;i++){ const job=await jobsApi.get(id); if(job.status==="succeeded")return; if(job.status==="failed")throw new Error(job.error_message??"Job failed"); await pause(2000); }
@@ -40,12 +44,15 @@ export default function CreateVideo() {
   const [clarification,setClarification]=useState<{kind:"create"|"change",question:string}|null>(null);
   const [answer,setAnswer]=useState("");
   const [result,setResult]=useState<ExportArtifact|null>(null); const [state,setState]=useState<ProjectState|null>(null);
+  const [selectedSequenceId,setSelectedSequenceId]=useState<string|null>(null);
+  const [artifacts,setArtifacts]=useState<ExportArtifact[]>([]);
+  const [batchProgress,setBatchProgress]=useState<string|null>(null);
   const [undoVersion,setUndoVersion]=useState<number|null>(null);
   const [loading,setLoading]=useState(Boolean(params.id));
   const inFlight=useRef(false);
   const busy=phase!==null||loading;
   useEffect(()=>{if(!params.id||!user)return; let live=true; const projectId=params.id;
-    void Promise.all([assetsApi.list({project_id:projectId,limit:100,include_references:true}),projectStateApi.get(projectId),exportsApi.list(projectId),projectsApi.get(projectId)]).then(([a,s,e,p])=>{if(live){setAssets(a.items);setReferenceId(a.items.find(x=>x.purpose==="reference"&&x.upload_status==="uploaded")?.id??null);setState(s);setIdea(p.prompt??"");setResult(e.find(x=>x.status==="completed"&&(x.preview_url||x.download_url)&&x.project_state_version===s.version)??null);}}).catch(e=>{if(live)setError(message(e));}).finally(()=>{if(live)setLoading(false);});
+    void Promise.all([assetsApi.list({project_id:projectId,limit:100,include_references:true}),projectStateApi.get(projectId),exportsApi.list(projectId),projectsApi.get(projectId)]).then(([a,s,e,p])=>{if(live){setAssets(a.items);setReferenceId(a.items.find(x=>x.purpose==="reference"&&x.upload_status==="uploaded")?.id??null);setState(s);setSelectedSequenceId(s.active_sequence_id);setArtifacts(e);setIdea(p.prompt??"");setResult(findArtifact(e,s,s.active_sequence_id));}}).catch(e=>{if(live)setError(message(e));}).finally(()=>{if(live)setLoading(false);});
     return()=>{live=false;};
   },[params.id,user]);
   useEffect(()=>{if(!user)return;let live=true;
@@ -96,18 +103,47 @@ export default function CreateVideo() {
       throw e;
     }
   }
-  async function render(projectId:string,s:ProjectState,approvedPreviewId?:string){
-    setPhase("render"); setState(s); if(!approvedPreviewId)setResult(null);
-    const queued=await exportsApi.create(projectId,{sequence_id:s.active_sequence_id,preset:approvedPreviewId?"vertical_1080p":"preview_480p",approved_preview_id:approvedPreviewId});
-    await waitJob(queued.job_id);
+  async function render(projectId:string,s:ProjectState,approvedPreviewId?:string,sequenceId?:string,show=true){
+    const target=sequenceId??selectedSequenceId??s.active_sequence_id;
+    setPhase("render");setState(s);
+    if(show){setSelectedSequenceId(target);if(!approvedPreviewId)setResult(null);}
+    const queued=await exportsApi.create(projectId,{sequence_id:target,preset:approvedPreviewId?"vertical_1080p":"preview_480p",approved_preview_id:approvedPreviewId});
+    if(queued.status!=="completed")await waitJob(queued.job_id);
     const done=await exportsApi.get(projectId,queued.id);
     if(done.status!=="completed"||!(done.preview_url||done.download_url))throw new Error("Video completed without a playback URL.");
-    setResult(done);
+    setArtifacts(old=>[done,...old.filter(a=>a.id!==done.id)]);
+    if(show)setResult(done);
+    return done;
+  }
+  async function selectReel(sequenceId:string){
+    if(!id||!state||busy||inFlight.current)return;
+    setSelectedSequenceId(sequenceId);setProposal(null);setClarification(null);setUndoVersion(null);setChange("");setError("");
+    setResult(findArtifact(artifacts,state,sequenceId));
+    inFlight.current=true;setLoading(true);
+    try{
+      const rows=await exportsApi.list(id);
+      setArtifacts(rows);setResult(findArtifact(rows,state,sequenceId));
+    }catch(e){setError(message(e));}finally{inFlight.current=false;setLoading(false);}
+  }
+  async function renderAllPreviews(){
+    if(!id||!state||busy||inFlight.current)return;
+    const reels=state.sequences.filter(s=>s.metadata?.repurpose);
+    if(!reels.length)return;
+    inFlight.current=true;setError("");setPhase("render");
+    try{
+      const rows=await exportsApi.list(id);
+      setArtifacts(rows);
+      for(let i=0;i<reels.length;i++){
+        const seq=reels[i];
+        setBatchProgress((i+1)+" / "+reels.length);
+        if(!findArtifact(rows,state,seq.id))await render(id,state,undefined,seq.id,seq.id===(selectedSequenceId??state.active_sequence_id));
+      }
+    }catch(e){setError(message(e));}finally{inFlight.current=false;setBatchProgress(null);setPhase(null);}
   }
   async function approveExport(){
     if(!id||!state||!result?.preview_url||result.project_state_version!==state.version||busy||inFlight.current)return;
     inFlight.current=true;setError("");
-    try{await render(id,state,result.id);}catch(e){setError(message(e));}finally{inFlight.current=false;setPhase(null);}
+    try{await render(id,state,result.id,result.sequence_id);}catch(e){setError(message(e));}finally{inFlight.current=false;setPhase(null);}
   }
   async function create(mode:"ai"|"basic"|"render", briefOverride?:string){
     const brief=briefOverride??idea;
@@ -154,7 +190,7 @@ export default function CreateVideo() {
       if(!visuals.length)throw new Error(t("needMedia"));
       if(list.some(a=>a.purpose!=="reference"&&a.upload_status==="uploaded"&&a.processing_status!=="ready"&&(a.kind==="video"||a.kind==="image")))throw new Error("One or more media files could not be processed. Open advanced tools to remove failed files and retry.");
       let s=await projectStateApi.get(projectId);
-      if(activeVideo(s)?.clips.length){await render(projectId,s);return;}
+      if(activeVideo(s)?.clips.length){await render(projectId,s,undefined,selectedSequenceId??s.active_sequence_id);return;}
       if(mode==="render")throw new Error("No edit yet.");
       if(mode==="basic"){
         setPhase("plan");
@@ -167,19 +203,26 @@ export default function CreateVideo() {
           if(existing?.status!=="completed"){const job=await intelligenceApi.analyze(a.id);await waitJob(job.job_id);}
         }
         setPhase("plan");
-        const plan=await aiPlansApi.create(projectId,{reference_asset_id:selectedReferenceId??undefined,objective:brief.trim()||undefined,locale:locale??undefined,director_mode:visuals.length>2?"multi_asset":"standard",target_duration_sec:45,max_clips:12,include_captions:true,remove_dead_air:true,smart_reframe:true,music_ducking:true});
-        // The user's Create action authorizes initial draft only. Never replace an existing timeline.
-        s=await aiPlansApi.apply(projectId,plan.id,{expected_version:plan.project_state_version,replace_existing_video_clips:false});
-        setState(s);
+        const request={reference_asset_id:selectedReferenceId??undefined,objective:brief.trim()||undefined,locale:locale??undefined,director_mode:visuals.length>2?"multi_asset" as const:"standard" as const,target_duration_sec:45,max_clips:12,include_captions:true,remove_dead_air:true,smart_reframe:true,music_ducking:true};
+        try{
+          const plan=await aiPlansApi.create(projectId,request);
+          // The user's Create action authorizes initial draft only. Never replace an existing timeline.
+          s=await aiPlansApi.apply(projectId,plan.id,{expected_version:plan.project_state_version,replace_existing_video_clips:false});
+        }catch(e){
+          const requested=e as {code?:string;reel_count?:number;repurpose_request?:Record<string,unknown>};
+          if(requested.code!=="planner.repurpose_requested"||!requested.repurpose_request)throw e;
+          s=await api<ProjectState>("/projects/"+projectId+"/repurpose",{method:"POST",body:requested.repurpose_request});
+        }
+        setState(s);setSelectedSequenceId(s.active_sequence_id);
       }
-      await render(projectId,s);
+      await render(projectId,s,undefined,s.active_sequence_id);
     } catch(e){if((e as {code?:string})?.code==="ai.clarification_required")setClarification({kind:"create",question:message(e)});else setError(message(e)); if(projectId)void assetsApi.list({project_id:projectId,limit:100,include_references:true}).then(r=>setAssets(r.items)).catch(()=>{});} finally{inFlight.current=false;setPhase(null);}
   }
   async function prepareChange(override?:string){
     const request=override??change;
     if(!id||!request.trim()||busy)return;
     setError("");setClarification(null);setAnswer("");setPhase("plan");setProposal(null);
-    try{setProposal(await constrainedEditsApi.create(id,{instruction:request.trim(),locale:locale??undefined}));}catch(e){if((e as {code?:string})?.code==="ai.clarification_required")setClarification({kind:"change",question:message(e)});else setError(message(e));}finally{setPhase(null);}
+    try{setProposal(await constrainedEditsApi.create(id,{instruction:request.trim(),locale:locale??undefined,sequence_id:selectedSequenceId??state?.active_sequence_id}));}catch(e){if((e as {code?:string})?.code==="ai.clarification_required")setClarification({kind:"change",question:message(e)});else setError(message(e));}finally{setPhase(null);}
   }
   async function answerQuestion(){
     if(!clarification||!answer.trim()||busy)return;
@@ -203,6 +246,8 @@ export default function CreateVideo() {
   if(!user)return <Redirect href="/"/>;
   if(!locale)return <Redirect href="/language"/>;
   const hasEdit=Boolean(state&&activeVideo(state)?.clips.length);
+  const reels=state?.sequences.filter(s=>s.metadata?.repurpose)??[];
+  const currentSequenceId=selectedSequenceId??state?.active_sequence_id;
   const isPreview=result?.preset==="preview_480p";
   const url=isPreview?result?.preview_url:result?.download_url;
   return <SafeAreaView style={{flex:1,backgroundColor:colors.bg}}>
@@ -240,11 +285,23 @@ export default function CreateVideo() {
         </View>
         <Text style={[typography.bodyMed,{color:colors.textHigh}]}>{t("idea")}</Text>
         <TextInput testID="create-idea" value={idea} onChangeText={setIdea} editable={!busy} multiline maxLength={1800} placeholder={t("placeholder")} placeholderTextColor={colors.textLow} style={{color:colors.textHigh,backgroundColor:colors.surface1,padding:16,borderRadius:14,minHeight:100,fontSize:17,textAlignVertical:"top"}}/>
+        <Text style={{color:colors.textMedium}}>{t("repurposeHint")}</Text>
         {clarification?.kind==="create"&&<View style={{padding:14,borderRadius:12,backgroundColor:colors.surface1,gap:6}}><Text style={{color:colors.textHigh,fontSize:16}}>{clarification.question}</Text><TextInput value={answer} onChangeText={setAnswer} editable={!busy} placeholder={t("answer")} placeholderTextColor={colors.textLow} style={{color:colors.textHigh,padding:12,fontSize:16,borderRadius:8,backgroundColor:colors.bg}}/><Button label={t("reply")} disabled={busy||!answer.trim()} onPress={()=>void answerQuestion()}/></View>}
         <Button testID="create-ai-button" label={t("automatic")} disabled={busy||Boolean(reference&&!referenceRights)} onPress={()=>create("ai")}/>
         <Button testID="create-basic-button" label={t("basic")} variant="secondary" disabled={busy} onPress={()=>create("basic")}/>
         <Text style={{color:colors.textMedium}}>{t("basicHelp")}</Text>
       </>}
+      {reels.length>0&&<View style={{gap:10,padding:14,backgroundColor:colors.surface1,borderRadius:14}}>
+        <Text style={[typography.h3,{color:colors.textHigh}]}>{t("repurposeReels")} ({reels.length}/{reels[0].metadata?.requested_count??reels.length})</Text>
+        {reels.length<(reels[0].metadata?.requested_count??reels.length)&&<Text style={{color:colors.textMedium}}>{t("repurposeFewer")}</Text>}
+        {reels.map(seq=>{const a=state?findArtifact(artifacts,state,seq.id):null;return <Pressable key={seq.id} disabled={busy} accessibilityRole="radio" accessibilityState={{checked:seq.id===currentSequenceId}} onPress={()=>void selectReel(seq.id)} style={{padding:12,borderRadius:10,backgroundColor:colors.bg,gap:4}}>
+          <Text style={{color:colors.textHigh,fontWeight:"600"}}>{seq.id===currentSequenceId?"●":"○"} {t("repurposeReel")} {seq.metadata?.rank} {a?.download_url?"✓":a?.preview_url?"▶":""}</Text>
+          <Text style={{color:colors.textMedium}} numberOfLines={3}>{seq.metadata?.hook}</Text>
+          <Text style={{color:colors.textLow}}>{Math.round((seq.metadata?.source_end_sec??0)-(seq.metadata?.source_start_sec??0))}s · {t("repurposeScore")} {seq.metadata?.editorial_score??0}/100</Text>
+        </Pressable>;})}
+        <Button label={t("repurposePreviewAll")} variant="secondary" disabled={busy} onPress={()=>void renderAllPreviews()}/>
+        {batchProgress&&<Text style={{color:colors.textMedium}}>{batchProgress}</Text>}
+      </View>}
       {phase&&<View style={{gap:10,alignItems:"center",padding:18}}><ActivityIndicator color={colors.aiAccent}/><Text style={{color:colors.textHigh}}>{t(phase)}</Text></View>}
       {error!==""&&<View style={{padding:14,borderRadius:12,backgroundColor:colors.surface1,gap:6}}><Text style={{color:colors.danger}}>{t("retry")}</Text><Text selectable style={{color:colors.textMedium,fontSize:12}}>{error}</Text></View>}
       {hasEdit&&!url&&!busy&&<Button label={t("preview")} onPress={()=>create("render")}/>}

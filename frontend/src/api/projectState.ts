@@ -73,6 +73,7 @@ export interface ProjectSequence {
   timebase: { numerator: number; denominator: number };
   tracks: ProjectTrack[];
   captions: ProjectCaptionCue[];
+  metadata?: { repurpose?: boolean; rank?: number; requested_count?: number; hook?: string; editorial_score?: number; source_start_sec?: number; source_end_sec?: number; source_asset_id?: string; [key: string]: unknown };
 }
 
 export interface ProjectState {

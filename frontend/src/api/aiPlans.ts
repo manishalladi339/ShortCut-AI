@@ -94,6 +94,7 @@ export interface OutputLanguagePreferences {
 
 export interface CreateAIEditPlanPayload {
   reference_asset_id?: string;
+  reel_count?: number;
   output_languages?: OutputLanguagePreferences;
   objective?: string;
   locale?: "en" | "hi" | "te" | "ta" | "kn" | "ml";

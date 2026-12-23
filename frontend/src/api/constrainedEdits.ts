@@ -9,6 +9,7 @@ export interface ConstrainedEditOperation {
     | "remove_clip"
     | "set_clip_properties"
     | "update_caption"
+    | "translate_caption"
     | "remove_caption"
     | "remove_speaker_ripple"
     | "replace_broll"
@@ -45,6 +46,7 @@ export interface ConstrainedEditProposal {
 
 export interface CreateConstrainedEditPayload {
   instruction: string;
+  sequence_id?: string;
   locale?: "en" | "hi" | "te" | "ta" | "kn" | "ml";
   scope_start_sec?: number;
   scope_end_sec?: number;

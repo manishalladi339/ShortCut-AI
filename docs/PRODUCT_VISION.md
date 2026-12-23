@@ -13,3 +13,8 @@ English, Hindi, Telugu, Tamil, Kannada, Malayalam with independent conversationa
 ### Reference video (platform-independent)
 
 Creators can optionally upload a video they have rights to analyze, or reuse an uploaded reference. Only a generic style profile guides edits of their own footage. No Instagram link field, scraping, social login, platform API, or source-media reuse. See [REFERENCE_VIDEO.md](REFERENCE_VIDEO.md).
+
+
+### Long-video repurposing
+
+One original long video may produce multiple independently editable reels from distinct spoken highlights. Analyse the source once, rank grounded hook-led windows, review each protected preview and export approved reels individually. See [LONG_VIDEO_REPURPOSING.md](LONG_VIDEO_REPURPOSING.md).

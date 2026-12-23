@@ -40,7 +40,8 @@ def fail(message, status=422, code="repurpose.unavailable"):
 def normalize_segments(rows, duration):
     clean=[]
     previous=0.
-    for row in sorted(rows,key=lambda r:float(r.get("start",0))):
+    # Provider rows are chronological; reject malformed entries rather than sorting invalid values.
+    for row in rows:
         try:
             start,end=float(row["start"]),float(row["end"])
             text=str(row.get("text") or "").strip()
@@ -73,8 +74,8 @@ def hook_score(first, transcript, length, target):
 
 def candidate_windows(segments, target, duration, limit=60):
     """Evaluate starts throughout the source, select a time-distributed shortlist."""
-    minimum=max(5.,target*.65)
-    maximum=min(90.,target*1.35)
+    minimum=max(5.,target*.75)
+    maximum=min(90.,target*1.25)
     options=[]
     for i,first in enumerate(segments):
         if first["end"]-first["start"]>maximum:
@@ -242,7 +243,7 @@ async def generate_repurpose_sequences(project,state,body,user_id):
         raise fail("Request 2–20 reels, each approximately 15–60 seconds.")
     prefs=body.output_languages
     if prefs.voiceover_language or prefs.overlay_request or prefs.original_audio!="preserve" or prefs.caption_source=="narration" or prefs.caption_granularity=="word" or body.music_asset_id:
-        raise fail("Batch repurposing currently preserves the original speech with optional translated phrase captions. Add other edits to individual reels later.")
+        raise fail("Batch repurposing currently preserves original speech with optional translated phrase captions. Narration, generated overlays and added music are not yet supported in batch mode.")
     db=get_db()
     project_id=project["id"]
     assets=await db.assets.find({"user_id":user_id,"project_id":project_id,"kind":"video",
