@@ -10,6 +10,7 @@ export interface Asset {
   filename: string;
   mime_type: string;
   kind: AssetKind;
+  purpose?: "source" | "reference";
   size_bytes: number;
   duration_sec: number | null;
   width: number | null;
@@ -52,6 +53,8 @@ export const assetsApi = {
     size_bytes: number;
     project_id?: string;
     tags?: string[];
+    purpose?: "source" | "reference";
+    reference_rights_confirmed?: boolean;
   }) => api<PresignResp>("/assets/presign-upload", { method: "POST", body }),
   confirm: (id: string) =>
     api<Asset>(`/assets/${id}/confirm`, { method: "POST", body: {} }),
@@ -62,6 +65,7 @@ export const assetsApi = {
       q?: string;
       tag?: string;
       limit?: number;
+      include_references?: boolean;
     } = {},
   ) => {
     const qs = new URLSearchParams();
@@ -69,6 +73,7 @@ export const assetsApi = {
     if (opts.project_id) qs.set("project_id", opts.project_id);
     if (opts.q) qs.set("q", opts.q);
     if (opts.tag) qs.set("tag", opts.tag);
+    if (opts.include_references) qs.set("include_references", "true");
     if (opts.limit) qs.set("limit", String(Math.max(1, Math.min(100, opts.limit))));
     const s = qs.toString();
     return api<AssetListResp>(`/assets${s ? `?${s}` : ""}`);

@@ -158,7 +158,7 @@ def visual_pacing(body, profile):
         return body.min_clip_sec, body.max_clip_sec, body.max_clips
     target = max(.75, min(8., float(profile["median_shot_sec"])))
     min_clip = min(body.min_clip_sec, target)
-    max_clip = min(body.max_clip_sec, max(min_clip, target))
+    max_clip = max(min_clip, min(body.max_clip_sec, target))
     max_count = 30 if body.director_mode == "standard" else 80
     max_clips = min(max_count, max(body.max_clips, math.ceil(body.target_duration_sec/max_clip)))
     return min_clip, max_clip, max_clips

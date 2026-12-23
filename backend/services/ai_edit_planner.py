@@ -243,11 +243,16 @@ async def build_plan(
         if reference_style:
             from services.reference_style import visual_pacing
             min_clip, max_clip, max_clips = visual_pacing(body, reference_style)
+            original_body = body
             body = body.model_copy(update={"min_clip_sec": min_clip, "max_clip_sec": max_clip, "max_clips": max_clips})
         candidates = build_visual_story_candidates(
             visual_candidates, assets, query_vector,
             min_clip_sec=body.min_clip_sec, max_clip_sec=body.max_clip_sec,
         )
+        if not candidates and reference_style:
+            body = original_body
+            candidates = build_visual_story_candidates(visual_candidates, assets, query_vector,
+                min_clip_sec=body.min_clip_sec, max_clip_sec=body.max_clip_sec)
     if body.director_mode == "multi_asset":
         chosen = select_multi_asset_candidates(
             candidates,

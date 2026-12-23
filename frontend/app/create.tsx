@@ -30,6 +30,9 @@ export default function CreateVideo() {
   const router=useRouter(); const params=useLocalSearchParams<{id?:string}>(); const { user,loading:authLoading }=useAuth(); const { locale,t,loading:localeLoading }=useLocale();
   const [id,setId]=useState<string|undefined>(params.id);
   const [picked,setPicked]=useState<Picked[]>([]); const [assets,setAssets]=useState<Asset[]>([]);
+  const [reference,setReference]=useState<Picked|null>(null);
+  const [referenceId,setReferenceId]=useState<string|null>(null);
+  const [referenceRights,setReferenceRights]=useState(false);
   const [idea,setIdea]=useState(""); const [change,setChange]=useState("");
   const [proposal,setProposal]=useState<ConstrainedEditProposal|null>(null);
   const [phase,setPhase]=useState<CopyKey|null>(null); const [error,setError]=useState("");
@@ -41,7 +44,7 @@ export default function CreateVideo() {
   const inFlight=useRef(false);
   const busy=phase!==null||loading;
   useEffect(()=>{if(!params.id||!user)return; let live=true; const projectId=params.id;
-    void Promise.all([assetsApi.list({project_id:projectId,limit:100}),projectStateApi.get(projectId),exportsApi.list(projectId),projectsApi.get(projectId)]).then(([a,s,e,p])=>{if(live){setAssets(a.items);setState(s);setIdea(p.prompt??"");setResult(e.find(x=>x.status==="completed"&&(x.preview_url||x.download_url)&&x.project_state_version===s.version)??null);}}).catch(e=>{if(live)setError(message(e));}).finally(()=>{if(live)setLoading(false);});
+    void Promise.all([assetsApi.list({project_id:projectId,limit:100,include_references:true}),projectStateApi.get(projectId),exportsApi.list(projectId),projectsApi.get(projectId)]).then(([a,s,e,p])=>{if(live){setAssets(a.items);setReferenceId(a.items.find(x=>x.purpose==="reference"&&x.upload_status==="uploaded")?.id??null);setState(s);setIdea(p.prompt??"");setResult(e.find(x=>x.status==="completed"&&(x.preview_url||x.download_url)&&x.project_state_version===s.version)??null);}}).catch(e=>{if(live)setError(message(e));}).finally(()=>{if(live)setLoading(false);});
     return()=>{live=false;};
   },[params.id,user]);
   async function choose() {
@@ -57,6 +60,36 @@ export default function CreateVideo() {
       if(r.canceled)return;
       setPicked(old=>[...old,...r.assets.map(a=>({uri:a.uri,name:a.name,mime:a.mimeType??"application/octet-stream",size:a.size??0,kind:(a.mimeType?.startsWith("video/")||/\.(mp4|mov|m4v|webm)$/i.test(a.name))?"video" as const:"image" as const}))].slice(0,12));
     }catch(e){setError(message(e));}
+  }
+  async function chooseReference(){
+    try{
+      setError("");
+      const r=await DocumentPicker.getDocumentAsync({type:["video/*"],multiple:false,copyToCacheDirectory:true});
+      if(r.canceled)return;
+      const a=r.assets[0];
+      if(!a)return;
+      if((a.size??0)>150*1024*1024){setError(t("referenceSize"));return;}
+      setReference({uri:a.uri,name:a.name,mime:a.mimeType??"video/mp4",size:a.size??0,kind:"video"});
+      setReferenceId(null);setReferenceRights(false);
+    }catch(e){setError(message(e));}
+  }
+  async function uploadReference(projectId:string,file:Picked){
+    const blob=await (await fetch(file.uri)).blob();
+    if(!blob.size||blob.size>150*1024*1024)throw new Error(t("referenceSize"));
+    const ticket=await assetsApi.presign({filename:file.name,mime_type:file.mime,kind:"video",
+      size_bytes:blob.size,project_id:projectId,purpose:"reference",reference_rights_confirmed:true});
+    try{
+      if(!await uploadBinary(ticket.upload_url,ticket.upload_headers,blob))throw new Error("Reference upload failed");
+      const asset=await assetsApi.confirm(ticket.asset_id);
+      if(asset.processing_job_id)await waitJob(asset.processing_job_id);
+      const ready=await assetsApi.get(ticket.asset_id);
+      if(ready.processing_status!=="ready")throw new Error(t("referenceSize"));
+      setReference(null);setReferenceId(ready.id);
+      return ready.id;
+    }catch(e){
+      await assetsApi.remove(ticket.asset_id).catch(()=>{});
+      throw e;
+    }
   }
   async function render(projectId:string,s:ProjectState,approvedPreviewId?:string){
     setPhase("render"); setState(s); if(!approvedPreviewId)setResult(null);
@@ -74,6 +107,7 @@ export default function CreateVideo() {
   async function create(mode:"ai"|"basic"|"render", briefOverride?:string){
     const brief=briefOverride??idea;
     if(busy||inFlight.current)return;
+    if(mode==="ai"&&reference&&!referenceRights){setError(t("referenceRights"));return;}
     inFlight.current=true;
     setError("");setProposal(null);setClarification(null);setAnswer("");setPhase("upload");
     let projectId=id;
@@ -101,17 +135,19 @@ export default function CreateVideo() {
         }
         setPicked(old=>old.filter(x=>x.uri!==file.uri));
       }
-      let list=(await assetsApi.list({project_id:projectId,limit:100})).items;
-      for(const asset of list.filter(a=>a.processing_status!=="ready"&&a.upload_status==="uploaded")){
+      let selectedReferenceId=referenceId;
+      if(mode==="ai"&&reference)selectedReferenceId=await uploadReference(projectId,reference);
+      let list=(await assetsApi.list({project_id:projectId,limit:100,include_references:true})).items;
+      for(const asset of list.filter(a=>a.purpose!=="reference"&&a.processing_status!=="ready"&&a.upload_status==="uploaded")){
         if(asset.processing_job_id)await waitJob(asset.processing_job_id);
       }
-      list=(await assetsApi.list({project_id:projectId,limit:100})).items;
+      list=(await assetsApi.list({project_id:projectId,limit:100,include_references:true})).items;
       setAssets(list);
-      const videos=list.filter(a=>a.kind==="video"&&a.processing_status==="ready").sort((a,b)=>a.created_at.localeCompare(b.created_at));
-      const visuals=list.filter(a=>(a.kind==="video"||a.kind==="image")&&a.processing_status==="ready");
+      const videos=list.filter(a=>a.purpose!=="reference"&&a.kind==="video"&&a.processing_status==="ready").sort((a,b)=>a.created_at.localeCompare(b.created_at));
+      const visuals=list.filter(a=>a.purpose!=="reference"&&(a.kind==="video"||a.kind==="image")&&a.processing_status==="ready");
       if(mode==="basic"&&!videos.length)throw new Error(t("needVideo"));
       if(!visuals.length)throw new Error(t("needMedia"));
-      if(list.some(a=>a.upload_status==="uploaded"&&a.processing_status!=="ready"&&(a.kind==="video"||a.kind==="image")))throw new Error("One or more media files could not be processed. Open advanced tools to remove failed files and retry.");
+      if(list.some(a=>a.purpose!=="reference"&&a.upload_status==="uploaded"&&a.processing_status!=="ready"&&(a.kind==="video"||a.kind==="image")))throw new Error("One or more media files could not be processed. Open advanced tools to remove failed files and retry.");
       let s=await projectStateApi.get(projectId);
       if(activeVideo(s)?.clips.length){await render(projectId,s);return;}
       if(mode==="render")throw new Error("No edit yet.");
@@ -126,13 +162,13 @@ export default function CreateVideo() {
           if(existing?.status!=="completed"){const job=await intelligenceApi.analyze(a.id);await waitJob(job.job_id);}
         }
         setPhase("plan");
-        const plan=await aiPlansApi.create(projectId,{objective:brief.trim()||undefined,locale:locale??undefined,director_mode:visuals.length>2?"multi_asset":"standard",target_duration_sec:45,max_clips:12,include_captions:true,remove_dead_air:true,smart_reframe:true,music_ducking:true});
+        const plan=await aiPlansApi.create(projectId,{reference_asset_id:selectedReferenceId??undefined,objective:brief.trim()||undefined,locale:locale??undefined,director_mode:visuals.length>2?"multi_asset":"standard",target_duration_sec:45,max_clips:12,include_captions:true,remove_dead_air:true,smart_reframe:true,music_ducking:true});
         // The user's Create action authorizes initial draft only. Never replace an existing timeline.
         s=await aiPlansApi.apply(projectId,plan.id,{expected_version:plan.project_state_version,replace_existing_video_clips:false});
         setState(s);
       }
       await render(projectId,s);
-    } catch(e){if((e as {code?:string})?.code==="ai.clarification_required")setClarification({kind:"create",question:message(e)});else setError(message(e)); if(projectId)void assetsApi.list({project_id:projectId,limit:100}).then(r=>setAssets(r.items)).catch(()=>{});} finally{inFlight.current=false;setPhase(null);}
+    } catch(e){if((e as {code?:string})?.code==="ai.clarification_required")setClarification({kind:"create",question:message(e)});else setError(message(e)); if(projectId)void assetsApi.list({project_id:projectId,limit:100,include_references:true}).then(r=>setAssets(r.items)).catch(()=>{});} finally{inFlight.current=false;setPhase(null);}
   }
   async function prepareChange(override?:string){
     const request=override??change;
@@ -173,11 +209,34 @@ export default function CreateVideo() {
         <Button testID="create-media-picker" label={t("add")} variant="secondary" disabled={busy} onPress={choose}/>
         <Button testID="create-file-picker" label={t("files")} variant="secondary" disabled={busy} onPress={chooseFiles}/>
         {picked.map((p,i)=><View key={p.uri+i} style={{flexDirection:"row",gap:12,alignItems:"center"}}><Text style={{flex:1,color:colors.textHigh}} numberOfLines={1}>{i+1}. {p.name}</Text><Pressable disabled={busy} onPress={()=>setPicked(old=>old.filter((_,index)=>index!==i))}><Text style={{color:colors.aiAccent}}>{t("remove")}</Text></Pressable></View>)}
-        {assets.map(a=><View key={a.id} style={{flexDirection:"row",alignItems:"center",gap:12}}><Text style={{flex:1,color:colors.textMedium}}>{a.processing_status==="ready"?"✓":"·"} {a.filename}</Text><Pressable disabled={busy} onPress={async()=>{try{await assetsApi.remove(a.id);setAssets(old=>old.filter(x=>x.id!==a.id));}catch(e){setError(message(e));}}}><Text style={{color:colors.aiAccent}}>{t("remove")}</Text></Pressable></View>)}
+        {assets.filter(a=>a.purpose!=="reference").map(a=><View key={a.id} style={{flexDirection:"row",alignItems:"center",gap:12}}><Text style={{flex:1,color:colors.textMedium}}>{a.processing_status==="ready"?"✓":"·"} {a.filename}</Text><Pressable disabled={busy} onPress={async()=>{try{await assetsApi.remove(a.id);setAssets(old=>old.filter(x=>x.id!==a.id));}catch(e){setError(message(e));}}}><Text style={{color:colors.aiAccent}}>{t("remove")}</Text></Pressable></View>)}
+        <View style={{backgroundColor:colors.surface1,padding:14,borderRadius:14,gap:10}}>
+          <Text style={[typography.bodyMed,{color:colors.textHigh}]}>{t("referenceTitle")}</Text>
+          <Text style={{color:colors.textMedium}}>{t("referenceHelp")}</Text>
+          <Button testID="reference-picker" label={t("referenceChoose")} variant="secondary" disabled={busy} onPress={chooseReference}/>
+          {reference&&<>
+            <Text style={{color:colors.textHigh}} numberOfLines={1}>{reference.name}</Text>
+            <Pressable accessibilityRole="checkbox" accessibilityState={{checked:referenceRights}} disabled={busy}
+              onPress={()=>setReferenceRights(x=>!x)}>
+              <Text style={{color:colors.textHigh}}>{referenceRights?"☑":"☐"} {t("referenceRights")}</Text>
+            </Pressable>
+            <Button label={t("remove")} variant="secondary" disabled={busy} onPress={()=>{setReference(null);setReferenceRights(false);}}/>
+          </>}
+          {!reference&&assets.filter(a=>a.purpose==="reference"&&a.processing_status==="ready").map(a=>
+            <View key={a.id} style={{gap:6}}>
+              <Pressable accessibilityRole="radio" accessibilityState={{checked:referenceId===a.id}} disabled={busy} onPress={()=>setReferenceId(a.id)}>
+                <Text style={{color:colors.textHigh}}>{referenceId===a.id?"●":"○"} {a.filename}</Text>
+              </Pressable>
+              <Pressable disabled={busy} onPress={async()=>{try{await assetsApi.remove(a.id);setAssets(old=>old.filter(x=>x.id!==a.id));if(referenceId===a.id)setReferenceId(null);}catch(e){setError(message(e));}}}>
+                <Text style={{color:colors.aiAccent}}>{t("remove")}</Text>
+              </Pressable>
+            </View>)}
+          {referenceId&&<Button label={t("referenceClear")} variant="secondary" disabled={busy} onPress={()=>setReferenceId(null)}/>}
+        </View>
         <Text style={[typography.bodyMed,{color:colors.textHigh}]}>{t("idea")}</Text>
         <TextInput testID="create-idea" value={idea} onChangeText={setIdea} editable={!busy} multiline maxLength={1800} placeholder={t("placeholder")} placeholderTextColor={colors.textLow} style={{color:colors.textHigh,backgroundColor:colors.surface1,padding:16,borderRadius:14,minHeight:100,fontSize:17,textAlignVertical:"top"}}/>
         {clarification?.kind==="create"&&<View style={{padding:14,borderRadius:12,backgroundColor:colors.surface1,gap:6}}><Text style={{color:colors.textHigh,fontSize:16}}>{clarification.question}</Text><TextInput value={answer} onChangeText={setAnswer} editable={!busy} placeholder={t("answer")} placeholderTextColor={colors.textLow} style={{color:colors.textHigh,padding:12,fontSize:16,borderRadius:8,backgroundColor:colors.bg}}/><Button label={t("reply")} disabled={busy||!answer.trim()} onPress={()=>void answerQuestion()}/></View>}
-        <Button testID="create-ai-button" label={t("automatic")} disabled={busy} onPress={()=>create("ai")}/>
+        <Button testID="create-ai-button" label={t("automatic")} disabled={busy||Boolean(reference&&!referenceRights)} onPress={()=>create("ai")}/>
         <Button testID="create-basic-button" label={t("basic")} variant="secondary" disabled={busy} onPress={()=>create("basic")}/>
         <Text style={{color:colors.textMedium}}>{t("basicHelp")}</Text>
       </>}

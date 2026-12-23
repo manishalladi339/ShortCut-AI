@@ -60,6 +60,7 @@ export interface AIEditPlan {
   creator_memory_confidence: Record<string, number>;
   creator_memory_evidence_count: number;
   audience_profile: Record<string, any>;
+  reference_style?: Record<string, unknown>;
   output_languages?: OutputLanguagePreferences;
   output_copy?: Record<string, any>;
   narrative_summary: string;
@@ -92,6 +93,7 @@ export interface OutputLanguagePreferences {
 }
 
 export interface CreateAIEditPlanPayload {
+  reference_asset_id?: string;
   output_languages?: OutputLanguagePreferences;
   objective?: string;
   locale?: "en" | "hi" | "te" | "ta" | "kn" | "ml";
