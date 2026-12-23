@@ -78,6 +78,13 @@ def select_reviewed_operations(
         for operation in operations
         if str(operation["id"]) in selected_set
     ]
+    narration_ids = {op["payload"]["asset_id"] for op in selected
+                     if op.get("operation") == "add_voiceover"}
+    for op in selected:
+        style = (op.get("payload") or {}).get("style") or {}
+        if style.get("source") == "narration_transcript" and style.get("narration_asset_id") not in narration_ids:
+            raise PlanReviewError("planner.narration_caption_dependency",
+                                  "Narration subtitles require the associated voiceover.")
     applied_ids = [str(operation["id"]) for operation in selected]
     skipped_ids = [
         str(operation["id"])

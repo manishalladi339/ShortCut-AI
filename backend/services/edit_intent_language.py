@@ -55,6 +55,7 @@ async def interpret_edit(instruction: str, locale: str, *, context: dict | None 
         "'translate captions to CODE' where CODE is en, hi, te, ta, kn, ml, or original. "
         "Do not use the UI locale as CODE. For caption-language changes combined with other edits or "
         "limited to a time range, ask the user to request the whole-video translation separately. "
+        "Subtitle translation preserves the active caption source (including generated narration) and its measured timing. "
         "For voiceover changes or overlay creation after the initial edit, explain that those are not yet supported in revisions. "
         "Do not convert a different or ambiguous request into a supported edit. If uncertain or unsupported, "
         "return an empty instruction and a brief explanation in the user's language. "

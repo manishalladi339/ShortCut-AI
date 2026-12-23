@@ -125,6 +125,22 @@ async def compile_render_plan(
                    "preset": "minimal", "size_scale": .75},
         ))
     for cue in render_captions:
+        style = cue.style or {}
+        if style.get("source") == "narration_transcript":
+            # If an advanced timeline mutation changes audio without updating
+            # its measured cues, fail rather than export misleading subtitles.
+            matches = [clip for clip in voiceovers
+                       if clip.asset_id == style.get("narration_asset_id")
+                       and clip.source_start == style.get("narration_source_start")
+                       and clip.source_duration == style.get("narration_source_duration")
+                       and abs(clip.playback_rate - float(style.get("narration_playback_rate", -1))) < 1e-6
+                       and cue.start == clip.timeline_start + style.get("narration_relative_start", -1)
+                       and cue.duration == style.get("narration_duration")
+                       and cue.start + cue.duration <= clip.timeline_start + clip.duration]
+            if not matches:
+                raise HTTPException(409, detail={"error": {
+                    "code": "render.narration_out_of_sync",
+                    "message": "Narration changed independently of its subtitles. Restore the matching edit before rendering."}})
         duration_ticks = max(duration_ticks, cue.start + cue.duration)
 
     return RenderPlan(

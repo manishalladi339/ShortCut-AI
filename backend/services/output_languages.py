@@ -247,8 +247,13 @@ async def caption_language_revision(*, user_id, project_id, state, instruction,
     if not cues:
         raise _error("There are no spoken captions to translate in this draft.")
     cache_fields = {}
-    if lang == "original":
+    if lang != "original" and any((c.get("style") or {}).get("caption_granularity") == "word"
+                                  and (c.get("style") or {}).get("original_language") != lang for c in cues):
+        raise _error("Word-by-word captions cannot be translated word by word. Create narration with phrase subtitles in the requested language.")
+    if lang == "original" or all((c.get("style") or {}).get("original_language") == lang for c in cues):
         texts = [original_caption(c) for c in cues]
+    elif all((c.get("style") or {}).get("output_language") == lang for c in cues):
+        texts = [c["text"] for c in cues]
     else:
         payload = {"caption_language": LANGUAGES[lang], "captions": [
             {"text": original_caption(c), "seconds": c["duration"]/tps} for c in cues],

@@ -100,7 +100,9 @@ async def aligned_words(asset, script, language):
     cached = (row.get("media_metadata") or {}).get("narration_alignment") or {}
     try:
         if cached.get("key") == key:
-            return validate_words(cached.get("words") or [], asset["duration_sec"])
+            words = validate_words(cached.get("words") or [], asset["duration_sec"])
+            if transcript_matches(script, " ".join(w["word"] for w in words)):
+                return words
     except (ValueError, TypeError, KeyError):
         pass
     ensure_alignment_available()
@@ -195,7 +197,12 @@ async def prepare_narration_captions(plan, sequence, prefs, asset, clip, tps):
         cue["sequence_id"] = sequence["id"]
         cue["style"] = {"source": "narration_transcript", "narration_asset_id": asset["id"],
                         "timing_quality": "local_asr_word_timestamps", "original_language": prefs.voiceover_language,
-                        "caption_granularity": prefs.caption_granularity}
+                        "caption_granularity": prefs.caption_granularity,
+                        "narration_relative_start": cue["start"] - clip["timeline_start"],
+                        "narration_duration": cue["duration"],
+                        "narration_source_start": clip["source_start"],
+                        "narration_source_duration": clip["source_duration"],
+                        "narration_playback_rate": clip["playback_rate"]}
         cue = translated_caption(cue, text, target)
         plan["operations"].append({"operation": "add_caption", "payload": cue,
             "reason": "Subtitle synchronized to measured generated narration audio"})

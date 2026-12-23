@@ -197,6 +197,12 @@ def build_qa_fix_proposal(
         codes = codes_by_caption.get(caption_id)
         if not codes:
             continue
+        style = cue.get("style") or {}
+        # Do not split or move measured cues using heuristic QA repairs.
+        # They must stay aligned to the narration, and independent overlays
+        # deliberately occupy different screen positions.
+        if style.get("source") in {"narration_transcript", "generated_overlay", "voiceover_disclosure"}:
+            continue
 
         original_start = int(cue.get("start") or 0)
         original_duration = int(cue.get("duration") or 0)
