@@ -36,3 +36,67 @@ def test_invalid_copy_and_language_rejected():
     with pytest.raises(HTTPException):
         apply_brief(CreateAIEditPlanRequest(locale="te"), json.dumps({"objective": "edit",
             "output_languages": {"caption_language": "invented"}}))
+
+
+def test_script_validation_rejects_obvious_wrong_script():
+    from services.output_languages import validate_requested_script
+    validate_requested_script("వంట సిద్ధం", "Telugu")
+    validate_requested_script("AI 2026", "Telugu")
+    with pytest.raises(ValueError):
+        validate_requested_script("தமிழ் சமையல்", "Telugu")
+
+
+def test_voiceover_duration_and_transcript_guard():
+    from services.voiceover import timing, transcript_matches
+    assert timing(12, 15000, 1000) == (12000, 12000, 1)
+    assert timing(11, 10000, 1000) == (11000, 10000, 1.1)
+    with pytest.raises(ValueError):
+        timing(30, 10000, 1000)
+    assert transcript_matches("ఉప్పు వేయండి!", "ఉప్పు వేయండి.")
+    assert not transcript_matches("Add salt to the rice.", "Please subscribe to my channel.")
+    assert not transcript_matches("Hello", "")
+
+
+def test_prepare_independent_output_languages(monkeypatch):
+    import asyncio
+    from services import output_languages
+    calls = []
+    async def fake_copy(**kwargs):
+        calls.append(kwargs["payload"])
+        return {"captions": ["नमक डालें"], "overlay": "சுவையான உணவு", "narration": "", "key": "mock"}
+    monkeypatch.setattr(output_languages, "localized_copy", fake_copy)
+    state = {"active_sequence_id": "s", "sequences": [{"id": "s", "timebase": {"numerator": 1000, "denominator": 1}}]}
+    plan = {"user_id": "u", "project_id": "p", "operations": [
+        {"operation": "add_clip", "payload": {"timeline_start": 0, "duration": 10000, "volume": .9}},
+        {"operation": "add_caption", "payload": {"text": "Add salt", "start": 0, "duration": 2000,
+                                                  "style": {"source": "transcript"}}},
+    ]}
+    prefs = OutputLanguagePreferences(caption_language="hi", overlay_language="ta", overlay_request="opening title")
+    asyncio.run(output_languages.prepare_output_languages(plan, state, prefs))
+    assert calls[0]["caption_language"] == "Hindi"
+    assert calls[0]["overlay_language"] == "Tamil"
+    assert plan["operations"][0]["payload"]["volume"] == .9
+    assert plan["operations"][1]["payload"]["text"] == "नमक डालें"
+    assert plan["operations"][1]["payload"]["duration"] == 2000
+    assert plan["operations"][2]["payload"]["text"] == "சுவையான உணவு"
+    assert all(op["id"] for op in plan["operations"])
+
+
+def test_caption_revision_does_not_translate_generated_title(monkeypatch):
+    import asyncio
+    from services import output_languages
+    async def fake_copy(**kwargs):
+        assert kwargs["payload"]["captions"] == [{"text": "Add salt", "seconds": 2}]
+        return {"captions": ["ఉప్పు వేయండి"], "overlay": "", "narration": "", "key": "revision"}
+    monkeypatch.setattr(output_languages, "localized_copy", fake_copy)
+    state = {"active_sequence_id": "s", "sequences": [{"id": "s", "timebase": {"numerator": 1000, "denominator": 1},
+        "captions": [
+            {"id": "a", "text": "नमक डालें", "duration": 2000, "style": {"original_text": "Add salt"}},
+            {"id": "b", "text": "Cooking", "duration": 2000, "style": {"source": "generated_overlay"}},
+        ]}]}
+    intents, operations, cache = asyncio.run(output_languages.caption_language_revision(
+        user_id="u", project_id="p", state=state, instruction="translate captions to te"))
+    assert intents == ["translate_captions"]
+    assert len(operations) == 1 and operations[0]["payload"]["caption_id"] == "a"
+    assert operations[0]["payload"]["text"] == "ఉప్పు వేయండి"
+    assert cache["output_copy_key"] == "revision"

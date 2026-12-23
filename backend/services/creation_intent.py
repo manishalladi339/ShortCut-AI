@@ -74,7 +74,9 @@ async def interpret_creation(body: CreateAIEditPlanRequest, context: list[dict])
         "original_audio (preserve/duck/mute). The preferred UI locale is NEVER an output language preference. "
         "Only set overlay_request or voiceover_language when specifically requested; if an output language is "
         "unclear, use the original speech for captions, and ask for clarification for narration or overlays. "
-        "If subtitles are requested, set include_captions=true. Do not translate literal requested overlay text "
+        "If subtitles are requested, set include_captions=true. Current subtitles translate the original source speech, "
+        "not synthesized narration. If the user explicitly needs subtitles synchronized to newly generated narration, "
+        "ask a clarifying question explaining that this is not yet supported. Do not translate literal requested overlay text "
         "into the English objective; preserve it verbatim in overlay_request. "
         "Do not confuse target duration and a timestamp. Never invent footage or change the user's meaning."
     )

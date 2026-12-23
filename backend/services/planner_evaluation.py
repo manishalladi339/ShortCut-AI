@@ -183,6 +183,12 @@ def evaluate_plan(plan: dict) -> dict:
             )
             ducking_valid = ducking_valid and _ducking_valid(payload)
 
+        elif operation_type == "add_voiceover":
+            if not payload.get("asset_id") or not metadata.get("voiceover") or not metadata.get("ai_generated"):
+                grounded = False
+            if not 0.0 <= float(payload.get("volume", -1.0)) <= 1.0:
+                grounded = False
+
         elif operation_type == "add_caption":
             style = payload.get("style") or {}
             if style.get("source") not in {"transcript", "generated_overlay", "voiceover_disclosure"}:

@@ -253,7 +253,8 @@ async def apply_plan(
                             for clip in related_track.get("clips", [])
                             if not (
                                 clip.get("metadata", {}).get("ai_plan_id")
-                                and clip.get("metadata", {}).get("music_bed")
+                                and (clip.get("metadata", {}).get("music_bed")
+                                     or clip.get("metadata", {}).get("voiceover"))
                             )
                         ]
             touched_video_tracks.add(key)

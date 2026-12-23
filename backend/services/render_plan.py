@@ -78,6 +78,8 @@ async def compile_render_plan(
                 **clip.get("metadata", {}),
                 "_asset_kind": asset.get("kind"),
                 "_asset_audio_codec": asset.get("media_metadata", {}).get("audio_codec"),
+                "_generated_voiceover": bool(asset.get("media_metadata", {}).get("generated_voiceover")),
+                "_voiceover_language": asset.get("language"),
                 "_transform": clip.get("transform", {}),
             }
             render_clip = RenderClip(
@@ -105,7 +107,23 @@ async def compile_render_plan(
     render_captions = [
         RenderCaption(**cue)
         for cue in sorted(sequence.get("captions", []), key=lambda item: item["start"])
+        if (cue.get("style") or {}).get("source") != "voiceover_disclosure"
     ]
+    # Disclosure is derived from the actual audio asset, not an optional AI
+    # caption selection. It remains present even if users remove other captions.
+    from services.voiceover import DISCLOSURE
+    voiceovers = [c for c in render_clips if c.metadata.get("_generated_voiceover")
+                  and c.volume > 0]
+    for clip in voiceovers:
+        tps = sequence["timebase"]["numerator"] / sequence["timebase"]["denominator"]
+        render_captions.append(RenderCaption(
+            id="voiceover-disclosure-" + clip.clip_id,
+            start=clip.timeline_start,
+            duration=min(clip.duration, max(1, round(3*tps))),
+            text=DISCLOSURE.get(clip.metadata.get("_voiceover_language"), DISCLOSURE["en"]),
+            style={"source": "voiceover_disclosure", "vertical_position": "voiceover_label",
+                   "preset": "minimal", "size_scale": .75},
+        ))
     for cue in render_captions:
         duration_ticks = max(duration_ticks, cue.start + cue.duration)
 
