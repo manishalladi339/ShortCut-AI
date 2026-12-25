@@ -11,7 +11,7 @@ from services.video_color import hdr_to_sdr_filter
 
 
 @pytest.mark.parametrize("transfer", ["arib-std-b67", "smpte2084"])
-def test_hdr_render_and_preview_are_tagged_sdr(tmp_path, transfer):
+def test_hdr_render_and_preview_preserve_compatible_hlg(tmp_path, transfer):
     key = f"tests/color/{transfer}.mp4"
     source = get_storage().local_path(key)
     source.parent.mkdir(parents=True, exist_ok=True)
@@ -40,9 +40,11 @@ def test_hdr_render_and_preview_are_tagged_sdr(tmp_path, transfer):
         output = tmp_path / f"output-{preview}.mp4"
         execute(plan, output, preview=preview)
         metadata = probe(output)
-        assert metadata["color_transfer"] == "bt709"
-        assert metadata["color_space"] == "bt709"
-        assert metadata["color_primaries"] == "bt709"
+        hlg = transfer == "arib-std-b67"
+        assert metadata["color_transfer"] == ("arib-std-b67" if hlg else "bt709")
+        assert metadata["color_space"] == ("bt2020nc" if hlg else "bt709")
+        assert metadata["color_primaries"] == ("bt2020" if hlg else "bt709")
+        assert metadata["video_codec"] == ("hevc" if hlg else "h264")
         assert metadata["color_range"] == "tv"
 
 

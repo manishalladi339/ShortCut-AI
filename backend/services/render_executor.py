@@ -29,7 +29,8 @@ from services.audio_mastering import AudioMasteringError, master_audio
 from services.caption_rendering import build_ass_document
 from services.storage import materialize
 from services.media_probe import probe
-from services.video_color import hdr_to_sdr_filter, SDR_FRAME_TAGS, SDR_ENCODER_TAGS
+from services.video_color import (hdr_to_sdr_filter, SDR_FRAME_TAGS, SDR_ENCODER_TAGS,
+                                  HLG_FRAME_TAGS, HLG_ENCODER_TAGS, preserve_hlg)
 
 
 class RenderExecutionError(RuntimeError):
@@ -395,6 +396,16 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                 else:
                     command.extend(["-i", str(source)])
 
+            native_hlg = preserve_hlg(ordered_visuals, source_colors)
+            frame_tags = HLG_FRAME_TAGS if native_hlg else SDR_FRAME_TAGS
+            encoder_tags = HLG_ENCODER_TAGS if native_hlg else SDR_ENCODER_TAGS
+            codec = "libx265" if native_hlg else "libx264"
+            pixel_format = "yuv420p10le" if native_hlg else "yuv420p"
+            encoder_options = ["-x265-params", "pools=2:frame-threads=2:log-level=error"] if native_hlg else []
+            if native_hlg:
+                # Start with a tagged 10-bit canvas and keep YUV data in its
+                # original HLG transfer/matrix through composition.
+                command[5] += f",format=yuv420p10le,{frame_tags}"
             filters: list[str] = []
             current_video = "0:v"
 
@@ -433,7 +444,7 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
 
                 from services.reference_style import COLOR_FILTERS
                 grade = COLOR_FILTERS.get(str(clip.metadata.get("reference_color_grade", "natural")))
-                hdr_filter = hdr_to_sdr_filter(source_colors.get(clip.source_storage_key, {}))
+                hdr_filter = "" if native_hlg else hdr_to_sdr_filter(source_colors.get(clip.source_storage_key, {}))
                 visual_filter = (
                     f"[{source_label}]"
                     f"trim=start={source_start:.6f}:duration={source_duration:.6f},"
@@ -443,7 +454,7 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                     + (grade + "," if grade else "")
                     + f"scale={plan.width}:{plan.height}:force_original_aspect_ratio=decrease,"
                     f"scale=w='iw*({scale_expr})':h='ih*({scale_expr})':eval=frame,"
-                    "format=rgba,"
+                    + ("format=yuva420p10le," if native_hlg else "format=rgba,")
                 )
                 if abs(rotation) > 0.000001:
                     visual_filter += (
@@ -471,9 +482,10 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                         f"d={fade_out:.6f}:alpha=1,"
                     )
                 visual_filter += (
-                    f"colorchannelmixer=aa={opacity:.8f},"
-                    "scale=out_color_matrix=bt709:out_range=tv,format=yuva420p,"
-                    f"setpts=PTS+{timeline_start:.6f}/TB"
+                    ("" if native_hlg else
+                     f"colorchannelmixer=aa={opacity:.8f},"
+                     "scale=out_color_matrix=bt709:out_range=tv,format=yuva420p,")
+                    + f"setpts=PTS+{timeline_start:.6f}/TB"
                     f"[{prepared}]"
                 )
                 filters.append(visual_filter)
@@ -497,7 +509,8 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                     f"overlay=x='{overlay_x_expr}':"
                     f"y='{overlay_y_expr}':"
                     "eval=frame:eof_action=pass:shortest=0"
-                    f"[{out_label}]"
+                    + (":format=yuv420p10" if native_hlg else "")
+                    + f"[{out_label}]"
                 )
                 current_video = out_label
 
@@ -626,7 +639,7 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                 "aresample=48000[aout]"
             )
 
-            filters.append(f"[{current_video}]{SDR_FRAME_TAGS}[sdrout]")
+            filters.append(f"[{current_video}]{frame_tags}[sdrout]")
             current_video = "sdrout"
             filter_complex = ";".join(filters)
             command.extend(
@@ -640,14 +653,15 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                     "-t",
                     f"{duration_sec:.6f}",
                     "-c:v",
-                    "libx264",
+                    codec,
+                    *encoder_options,
                     "-preset",
                     "veryfast",
                     "-crf",
                     "23",
                     "-pix_fmt",
-                    "yuv420p",
-                    *SDR_ENCODER_TAGS,
+                    pixel_format,
+                    *encoder_tags,
                     "-c:a",
                     "aac",
                     "-b:a",
@@ -671,16 +685,17 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                     "-i",
                     str(composed),
                     "-vf",
-                    f"subtitles='{_escape_filter_path(ass_path)}',{SDR_FRAME_TAGS}",
+                    f"subtitles='{_escape_filter_path(ass_path)}',{frame_tags}",
                     "-c:v",
-                    "libx264",
+                    codec,
+                    *encoder_options,
                     "-preset",
                     "veryfast",
                     "-crf",
                     "23",
                     "-pix_fmt",
-                    "yuv420p",
-                    *SDR_ENCODER_TAGS,
+                    pixel_format,
+                    *encoder_tags,
                     "-c:a",
                     "copy",
                     "-movflags",
@@ -697,9 +712,9 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
             marked = root / "preview.mp4"
             _run([
                 settings.FFMPEG_PATH, "-y", "-i", str(pre_master),
-                "-vf", f"{WATERMARK_FILTER},{SDR_FRAME_TAGS}", "-c:v", "libx264", "-preset",
-                "veryfast", "-crf", "25", "-pix_fmt", "yuv420p",
-                *SDR_ENCODER_TAGS, "-c:a", "copy", "-movflags", "+faststart", str(marked),
+                "-vf", f"{WATERMARK_FILTER},{frame_tags}", "-c:v", codec, *encoder_options, "-preset",
+                "veryfast", "-crf", "25", "-pix_fmt", pixel_format,
+                *encoder_tags, "-c:a", "copy", "-movflags", "+faststart", str(marked),
             ])
             pre_master = marked
 

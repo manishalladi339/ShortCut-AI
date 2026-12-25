@@ -42,9 +42,18 @@ def source_caption_cues(*, record, source_ranges, timeline_start, ticks_per_seco
         def emit(group, quality):
             start = max(cursor, cursor + round(group[0][0]*tps)-source_tick)
             end = min(part_end, cursor + round(max(row[1] for row in group)*tps)-source_tick)
-            if cues:
-                start = max(start, cues[-1]["start"] + cues[-1]["duration"])
             text = " ".join(row[2] for row in group)
+            if cues and cues[-1]["start"] >= cursor:
+                previous = cues[-1]
+                previous_end = previous["start"] + previous["duration"]
+                if start < previous_end:
+                    # Overlapping ASR times must not discard a spoken phrase.
+                    combined = previous["text"] + " " + text
+                    if end > cursor and len(combined) <= 500:
+                        previous["text"] = combined
+                        previous["duration"] = max(previous_end, end)-previous["start"]
+                        return
+                    start = max(start, previous_end)
             if end > start and 0 < len(text) <= 500:
                 cues.append({"start": start, "duration": end-start, "text": text,
                              "speaker": group[0][3], "timing_quality": quality})
@@ -52,9 +61,10 @@ def source_caption_cues(*, record, source_ranges, timeline_start, ticks_per_seco
         if words:
             group = []
             for row in words:
-                # Include words whose measured midpoint falls in this retained
-                # range. The cue is clipped at edit boundaries.
-                if not a <= (row[0]+row[1])/2 < b:
+                # Include every measured word overlapping retained audio.
+                # A word cut at the boundary is still represented, with its
+                # cue clamped to the retained portion.
+                if row[1] <= a or row[0] >= b:
                     continue
                 if group and (len(group) >= 6 or row[1]-group[0][0] > 2.5
                               or row[0]-group[-1][1] > .45

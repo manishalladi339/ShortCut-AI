@@ -42,3 +42,27 @@ def test_segment_fallback_does_not_invent_timing_or_include_cut_text():
 def test_missing_measured_speech_does_not_create_static_caption():
     assert source_caption_cues(record={}, source_ranges=[{"start": 0, "end": 20}],
                                timeline_start=0, ticks_per_second=1000) == []
+
+
+
+def test_partial_boundary_words_are_not_dropped():
+    words = [
+        {"start": .1, "end": .8, "text": "Hello"},
+        {"start": .9, "end": 1.2, "text": "there"},
+        {"start": 1.3, "end": 2.1, "text": "friend"},
+        {"start": 2.2, "end": 2.6, "text": "removed"},
+    ]
+    cues = source_caption_cues(record={"words": words}, source_ranges=[
+        {"start": .6, "end": 1.5}], timeline_start=0, ticks_per_second=1000)
+    assert " ".join(c["text"] for c in cues) == "Hello there friend"
+    assert all(0 <= c["start"] < c["start"] + c["duration"] <= 900 for c in cues)
+
+
+def test_overlapping_measured_phrases_keep_words():
+    words = [
+        {"start": .1, "end": .9, "text": "Hi."},
+        {"start": .2, "end": .5, "text": "there"},
+    ]
+    cues = source_caption_cues(record={"words": words}, source_ranges=[
+        {"start": 0, "end": 1}], timeline_start=0, ticks_per_second=1000)
+    assert " ".join(c["text"] for c in cues) == "Hi. there"
