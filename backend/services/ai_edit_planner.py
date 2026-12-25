@@ -21,6 +21,7 @@ from services.creator_memory import (
     get_creator_memory,
 )
 from services.dead_air import compact_source_ranges
+from services.speech_captions import source_caption_cues
 from services.embeddings import get_embedding_provider
 from services.highlight_scoring import (
     combine_scores,
@@ -770,28 +771,28 @@ async def build_plan(
                 )
 
         if body.include_captions and not visual_only:
-            caption_text = candidate["text"].strip()[:500]
-            operations.append(
-                {
+            for cue in source_caption_cues(
+                record=record, source_ranges=source_segments,
+                timeline_start=candidate_timeline_start,
+                ticks_per_second=ticks_per_second,
+            ):
+                operations.append({
                     "operation": "add_caption",
                     "payload": {
                         "sequence_id": sequence["id"],
-                        "start": candidate_timeline_start,
-                        "duration": candidate_duration,
-                        "text": caption_text,
+                        "start": cue["start"],
+                        "duration": cue["duration"],
+                        "text": cue["text"],
                         "style": {
                             "source": "transcript",
                             "narrative_role": role,
-                            "speaker": candidate.get("primary_speaker"),
+                            "speaker": cue.get("speaker") or candidate.get("primary_speaker"),
                             **learned_caption_style,
+                            "timing_quality": cue["timing_quality"],
                         },
                     },
-                    "reason": (
-                        "Grounded caption copied from the selected "
-                        "transcript unit"
-                    ),
-                }
-            )
+                    "reason": "Speech caption mapped from measured source timing to retained footage",
+                })
 
     story_beats = build_story_beats(
         ordered_candidates=ordered,

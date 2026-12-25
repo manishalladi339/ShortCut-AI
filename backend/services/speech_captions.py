@@ -1,0 +1,76 @@
+"""Map measured speech timing to compacted source footage, without inventing timing."""
+from __future__ import annotations
+
+import math
+
+
+def _rows(items):
+    rows = []
+    for item in items or []:
+        try:
+            start, end = float(item["start"]), float(item["end"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        text = str(item.get("text") or item.get("word") or "").strip()
+        if text and math.isfinite(start) and math.isfinite(end) and 0 <= start < end:
+            rows.append((start, end, text, item.get("speaker")))
+    return sorted(rows, key=lambda row: (row[0], row[1]))
+
+
+def source_caption_cues(*, record, source_ranges, timeline_start, ticks_per_second):
+    """Use word timestamps when present, otherwise whole measured speech segments.
+
+    Map each retained clip using exactly the same tick rounding as the planner.
+    Never stretch captions over an entire semantic unit or assign words fabricated
+    timings. Do not carry a phrase across a removed range.
+    """
+    tps = float(ticks_per_second)
+    if not math.isfinite(tps) or tps <= 0:
+        raise ValueError("Invalid caption timebase")
+    words = _rows(record.get("words"))
+    segments = _rows(record.get("segments"))
+    cues = []
+    cursor = int(timeline_start)
+    for part in source_ranges:
+        a, b = float(part["start"]), float(part["end"])
+        if b <= a:
+            continue
+        source_tick = round(a * tps)
+        duration = max(1, round((b-a)*tps))
+        part_end = cursor + duration
+
+        def emit(group, quality):
+            start = max(cursor, cursor + round(group[0][0]*tps)-source_tick)
+            end = min(part_end, cursor + round(max(row[1] for row in group)*tps)-source_tick)
+            if cues:
+                start = max(start, cues[-1]["start"] + cues[-1]["duration"])
+            text = " ".join(row[2] for row in group)
+            if end > start and 0 < len(text) <= 500:
+                cues.append({"start": start, "duration": end-start, "text": text,
+                             "speaker": group[0][3], "timing_quality": quality})
+
+        if words:
+            group = []
+            for row in words:
+                # Include words whose measured midpoint falls in this retained
+                # range. The cue is clipped at edit boundaries.
+                if not a <= (row[0]+row[1])/2 < b:
+                    continue
+                if group and (len(group) >= 6 or row[1]-group[0][0] > 2.5
+                              or row[0]-group[-1][1] > .45
+                              or len(" ".join(x[2] for x in [*group, row])) > 48
+                              or group[-1][2].endswith((".", "?", "!", "।"))
+                              or (row[3] and group[-1][3] and row[3] != group[-1][3])):
+                    emit(group, "provider_word_timestamps")
+                    group = []
+                group.append(row)
+            if group:
+                emit(group, "provider_word_timestamps")
+        else:
+            # A partially removed segment cannot safely be split without word
+            # timing. Keep only fully retained measured segments.
+            for row in segments:
+                if row[0] >= a-.001 and row[1] <= b+.001:
+                    emit([row], "provider_segment_timestamps")
+        cursor = part_end
+    return cues
