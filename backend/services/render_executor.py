@@ -28,6 +28,8 @@ from models.render_plan import RenderPlan
 from services.audio_mastering import AudioMasteringError, master_audio
 from services.caption_rendering import build_ass_document
 from services.storage import materialize
+from services.media_probe import probe
+from services.video_color import hdr_to_sdr_filter, SDR_FRAME_TAGS, SDR_ENCODER_TAGS
 
 
 class RenderExecutionError(RuntimeError):
@@ -377,10 +379,14 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
         ]
 
         clip_input_index: dict[str, int] = {}
+        source_colors: dict[str, dict] = {}
         with ExitStack() as stack:
             for clip in plan.clips:
                 suffix = Path(clip.source_storage_key).suffix
                 source = stack.enter_context(materialize(clip.source_storage_key, suffix=suffix))
+                if clip.track_kind in {"video", "overlay"} and clip.metadata.get("_asset_kind") != "image":
+                    if clip.source_storage_key not in source_colors:
+                        source_colors[clip.source_storage_key] = probe(source)
                 input_index = 2 + len(clip_input_index)
                 clip_input_index[clip.clip_id] = input_index
 
@@ -427,11 +433,13 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
 
                 from services.reference_style import COLOR_FILTERS
                 grade = COLOR_FILTERS.get(str(clip.metadata.get("reference_color_grade", "natural")))
+                hdr_filter = hdr_to_sdr_filter(source_colors.get(clip.source_storage_key, {}))
                 visual_filter = (
                     f"[{source_label}]"
                     f"trim=start={source_start:.6f}:duration={source_duration:.6f},"
                     f"setpts=(PTS-STARTPTS)/{clip.playback_rate},"
                     f"trim=duration={target_duration:.6f},"
+                    + (hdr_filter + "," if hdr_filter else "")
                     + (grade + "," if grade else "")
                     + f"scale={plan.width}:{plan.height}:force_original_aspect_ratio=decrease,"
                     f"scale=w='iw*({scale_expr})':h='ih*({scale_expr})':eval=frame,"
@@ -464,6 +472,7 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                     )
                 visual_filter += (
                     f"colorchannelmixer=aa={opacity:.8f},"
+                    "scale=out_color_matrix=bt709:out_range=tv,format=yuva420p,"
                     f"setpts=PTS+{timeline_start:.6f}/TB"
                     f"[{prepared}]"
                 )
@@ -617,6 +626,8 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                 "aresample=48000[aout]"
             )
 
+            filters.append(f"[{current_video}]{SDR_FRAME_TAGS}[sdrout]")
+            current_video = "sdrout"
             filter_complex = ";".join(filters)
             command.extend(
                 [
@@ -636,6 +647,7 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                     "23",
                     "-pix_fmt",
                     "yuv420p",
+                    *SDR_ENCODER_TAGS,
                     "-c:a",
                     "aac",
                     "-b:a",
@@ -659,7 +671,7 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                     "-i",
                     str(composed),
                     "-vf",
-                    f"subtitles='{_escape_filter_path(ass_path)}'",
+                    f"subtitles='{_escape_filter_path(ass_path)}',{SDR_FRAME_TAGS}",
                     "-c:v",
                     "libx264",
                     "-preset",
@@ -668,6 +680,7 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                     "23",
                     "-pix_fmt",
                     "yuv420p",
+                    *SDR_ENCODER_TAGS,
                     "-c:a",
                     "copy",
                     "-movflags",
@@ -684,9 +697,9 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
             marked = root / "preview.mp4"
             _run([
                 settings.FFMPEG_PATH, "-y", "-i", str(pre_master),
-                "-vf", WATERMARK_FILTER, "-c:v", "libx264", "-preset",
+                "-vf", f"{WATERMARK_FILTER},{SDR_FRAME_TAGS}", "-c:v", "libx264", "-preset",
                 "veryfast", "-crf", "25", "-pix_fmt", "yuv420p",
-                "-c:a", "copy", "-movflags", "+faststart", str(marked),
+                *SDR_ENCODER_TAGS, "-c:a", "copy", "-movflags", "+faststart", str(marked),
             ])
             pre_master = marked
 
