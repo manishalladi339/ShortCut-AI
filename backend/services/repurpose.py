@@ -255,16 +255,30 @@ def select_distinct(candidates, scores, count, *, min_model_score=0.0):
     return sorted(result,key=lambda c:(-combined(c),c["start"]))
 
 
-def create_sequence(row, asset, record, index, requested_count, body):
-    sid=str(uuid.uuid4())
-    # Shared editing rules, not just extraction. All timings remain grounded
-    # in the source analysis reused across the batch.
+def retained_highlight_ranges(row, record, body):
     analysis = {**record, "segments": record.get("segments") or row["segments"]}
     parts = [{"start": row["start"], "end": row["end"]}]
     if body.remove_dead_air:
         parts, _ = compact_source_ranges(start=row["start"], end=row["end"],
             silences=record.get("silences") or [], min_dead_air_sec=body.dead_air_min_sec)
-    parts = protect_speech_ranges(analysis, parts)
+    return protect_speech_ranges(analysis, parts)
+
+
+def eligible_reel_windows(windows, record, body):
+    """Use final retained duration, not the unedited source-window length."""
+    result=[]
+    for row in windows:
+        parts=retained_highlight_ranges(row,record,body)
+        duration=sum(max(1,round((part["end"]-part["start"])*1000)) for part in parts)
+        if parts and 15000<=duration<=60000:
+            result.append(row)
+    return result
+
+
+def create_sequence(row, asset, record, index, requested_count, body):
+    sid=str(uuid.uuid4())
+    analysis = {**record, "segments": record.get("segments") or row["segments"]}
+    parts=retained_highlight_ranges(row,record,body)
     if not parts:
         raise fail("A highlight could not be cut at a safe speech boundary. Try longer reels.")
     clips = []
@@ -358,9 +372,9 @@ async def generate_repurpose_sequences(project,state,body,user_id):
         current=await db.project_states.find_one({"project_id":project_id,"user_id":user_id},{"_id":0})
         if not current or current["version"]!=state["version"]:
             raise fail("Project changed; reopen it before generating reels.",409)
-        windows=candidate_windows(segments,body.target_duration_sec,duration,limit=60)
+        windows=eligible_reel_windows(candidate_windows(segments,body.target_duration_sec,duration,limit=60),record,body)
         if not windows:
-            raise fail("No complete speech windows fit the requested reel length.")
+            raise fail("No complete speech windows fit the requested reel length after safe silence removal.")
         try:
             scores=await rank_windows(windows,body.objective or "Select compelling standalone highlights")
         except (httpx.HTTPError,ValueError,TypeError,KeyError,IndexError) as exc:

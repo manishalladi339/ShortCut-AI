@@ -126,3 +126,24 @@ def test_candidate_shortlist_retains_alternative_endings_without_extra_budget():
 def test_rank_rejects_ambiguous_or_malformed_model_evidence(content):
     with pytest.raises(ValueError):
         validate_rank(content,[{"id":"a"}])
+
+
+def test_reel_length_gate_checks_edited_duration_before_ranking():
+    from services.repurpose import eligible_reel_windows
+    rows=[{"id":"short_after_silence","start":0,"end":20,"segments":[]},
+          {"id":"valid","start":30,"end":50,"segments":[]},
+          {"id":"too_long","start":60,"end":125,"segments":[]}]
+    record={"segments":[{"start":0,"end":4,"text":"Intro."},{"start":15,"end":20,"text":"End."},
+                        {"start":30,"end":50,"text":"Valid."},{"start":60,"end":125,"text":"Long."}],
+            "silences":[{"start":4,"end":15}]}
+    body=CreateAIEditPlanRequest(remove_dead_air=True)
+    assert [r["id"] for r in eligible_reel_windows(rows,record,body)]==["valid"]
+    body=CreateAIEditPlanRequest(remove_dead_air=False)
+    assert [r["id"] for r in eligible_reel_windows(rows,record,body)]==["short_after_silence","valid"]
+
+
+def test_reel_length_gate_includes_exact_supported_endpoints():
+    from services.repurpose import eligible_reel_windows
+    body=CreateAIEditPlanRequest(remove_dead_air=False)
+    rows=[{"id":str(n),"start":0,"end":n,"segments":[]} for n in (14.999,15,60,60.001)]
+    assert [r["id"] for r in eligible_reel_windows(rows,{},body)]==["15","60"]

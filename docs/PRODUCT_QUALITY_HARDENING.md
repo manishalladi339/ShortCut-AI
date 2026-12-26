@@ -263,3 +263,11 @@ only through explicit user decisions, and never fabricate missing speech.
   caption proposal operations. Added prompt-derived regression checks.
 - Interpretation of free text remains model-dependent; prompt contracts are not
   evidence of actual live provider behaviour.
+
+## Twenty-fifth implementation batch (USP prompt audit)
+- Batch reel eligibility now measures retained speech-safe timeline duration
+  after silence removal and integer tick rounding. Only 15–60 second reels
+  reach paid ranking; shorter/longer candidates are excluded rather than
+  padded or arbitrarily cut. Fewer qualified reels may result.
+- Regression fixtures cover a long silence shrinking an apparently valid
+  window below 15 seconds, disabling compaction, and exact length boundaries.
