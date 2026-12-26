@@ -165,6 +165,7 @@ class CreateAIEditPlanRequest(BaseModel):
     broll_fade_sec: float = Field(default=0.18, ge=0.05, le=1.0)
     smart_reframe: bool = True
     music_asset_id: str | None = Field(default=None, max_length=120)
+    music_beat_sync: bool = False
     music_source_start_sec: float = Field(default=0.0, ge=0.0, le=7200.0)
     music_volume: float = Field(default=0.12, ge=0.0, le=1.0)
     music_fade_sec: float = Field(default=0.75, ge=0.05, le=5.0)
@@ -176,6 +177,8 @@ class CreateAIEditPlanRequest(BaseModel):
 
     @model_validator(mode="after")
     def director_mode_limits(self) -> "CreateAIEditPlanRequest":
+        if self.music_beat_sync and not self.music_asset_id:
+            raise ValueError("Beat alignment requires a selected music file")
         if self.required_visual_action is not None:
             if len(self.required_visual_action.strip())<2:
                 raise ValueError("Specify the visible action to retain")
