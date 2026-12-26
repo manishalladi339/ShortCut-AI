@@ -76,8 +76,16 @@ def apply_brief(body: CreateAIEditPlanRequest, content: str) -> CreateAIEditPlan
         raise HTTPException(422, detail="I couldn't safely understand the brief. Try a short description of what you want.") from exc
 
 
+def creator_brief(body: CreateAIEditPlanRequest) -> str:
+    return (body.objective or "").strip() or (
+        "Create a polished video from my original footage. Choose the appropriate "
+        "story strategy from the supplied evidence; preserve the source speech and "
+        "appearance, and keep observed silent procedural steps when appropriate."
+    )
+
+
 async def interpret_creation(body: CreateAIEditPlanRequest, context: list[dict]) -> CreateAIEditPlanRequest:
-    if not body.locale or not body.objective:
+    if not body.locale:
         return body
     model = settings.NARRATIVE_MODEL
     ticket = await reserve_call("creation_intent", model, 3)
@@ -130,7 +138,7 @@ async def interpret_creation(body: CreateAIEditPlanRequest, context: list[dict])
                       "response_format": {"type": "json_object"},
                       "messages": [{"role": "system", "content": prompt},
                                    {"role": "user", "content": json.dumps(
-                                       {"locale": body.locale, "brief": body.objective, "sources": context, "existing_output_preferences": body.output_languages.model_dump(), "default_reel_count": body.reel_count},
+                                       {"locale": body.locale, "brief": creator_brief(body), "sources": context, "existing_output_preferences": body.output_languages.model_dump(), "default_reel_count": body.reel_count},
                                        ensure_ascii=False)}]},
             )
         await record_response(ticket, response, model=model)

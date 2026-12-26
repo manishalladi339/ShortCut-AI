@@ -271,3 +271,11 @@ only through explicit user decisions, and never fabricate missing speech.
   padded or arbitrarily cut. Fewer qualified reels may result.
 - Regression fixtures cover a long silence shrinking an apparently valid
   window below 15 seconds, disabling compaction, and exact length boundaries.
+
+## Twenty-sixth implementation batch (USP prompt audit)
+- A blank Create for Me brief on the conversational client now goes through
+  content-aware interpretation using an explicit default request and observed
+  source evidence. The UI locale still does not prescribe subtitle language.
+- The deterministic revision parser refuses negated mutation phrases instead of
+  accidentally treating them as permission to edit. Complex preservation
+  clauses still require accurate language-model normalization.

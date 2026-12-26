@@ -1099,6 +1099,11 @@ def build_constrained_proposal(
     additional_intents: list[str] | None = None,
     additional_operations: list[dict] | None = None,
 ) -> dict:
+    # A keyword parser must never turn "don't remove captions" into
+    # permission to remove them. The language adapter should resolve clear
+    # positive edits separately; ambiguous negated mutations fail closed.
+    if re.search(r"\b(?:do\s+not|don['’]t|never|must\s+not)\s+(?:remove|delete|hide|cut|mute|silence|lower|raise|reduce|increase|speed|change|replace|add|make|move|fade|zoom|pan)\b", instruction.lower()):
+        raise ValueError("Please describe the change you want to apply; no negated edit was applied.")
     sequence = _active_sequence(state)
     tps = _ticks_per_second(sequence)
     start_sec, end_sec = _derive_scope(

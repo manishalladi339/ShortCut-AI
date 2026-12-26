@@ -29,3 +29,12 @@ def test_usage_estimate():
     assert estimated_cost_usd("gpt-6.1-terra", {"prompt_tokens":1000,"completion_tokens":200}) == pytest.approx(.002)
     assert estimated_cost_usd("whisper-1", {}, 60) == pytest.approx(.006)
     assert estimated_cost_usd("unknown", {}) is None
+
+
+def test_blank_creator_brief_requests_content_aware_defaults():
+    from services.creation_intent import creator_brief
+    body=CreateAIEditPlanRequest(locale="te")
+    assert "observed silent procedural steps" in creator_brief(body)
+    assert "Telugu" not in creator_brief(body)
+    assert body.output_languages.caption_language=="original"
+    assert creator_brief(CreateAIEditPlanRequest(objective="Keep my original voice"))=="Keep my original voice"

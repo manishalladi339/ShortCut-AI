@@ -78,7 +78,7 @@ async def create_ai_edit_plan(
 
     await enforce_daily_ai_plan_limit(user=user)
     with project_ai_scope(user["id"], project_id):
-        if body.locale and body.objective:
+        if body.locale:
             if not settings.OPENAI_API_KEY:
                 raise HTTPException(503, detail="AI is not configured. Quick Cut is still available.")
             sources = await db.assets.find(

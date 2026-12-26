@@ -764,3 +764,11 @@ def test_remove_subtitles_does_not_remove_title_or_synthetic_disclosure():
     proposal=build_constrained_proposal(project_id="project-1",user_id="user-1",state=state,instruction="Remove captions")
     result=apply_constrained_operations(state=state,operations=proposal["operations"])
     assert {c["id"] for c in result["sequences"][0]["captions"]}=={"generated_overlay","voiceover_disclosure"}
+
+
+def test_negated_mutations_are_not_treated_as_positive_edits():
+    import pytest
+    for instruction in ("Don't remove captions","Do not lower music",
+                        "Never remove B-roll","Don't make captions smaller"):
+        with pytest.raises(ValueError):
+            build_constrained_proposal(project_id="project-1",user_id="user-1",state=_state(),instruction=instruction)
