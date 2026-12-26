@@ -129,7 +129,7 @@ Code trace: `backend/routers/ai_planner.py`, `backend/services/repurpose.py`, `s
 | 087 | Make five reels with a new English AI voiceover. | One source | Narrated reels. | Batch voiceover not supported. | G |
 | 088 | Make five reels, add titles and background music to each. | One source | Individual generated titles and music. | Batch generated overlays/music rejected. | G |
 | 089 | Make ten reels from a 61-minute source. | Default max source 60m | Reject oversize duration. | Repurpose max-source guard, ingestion/storage limits also apply. | R |
-| 090 | Only adjust subtitles in reel 3; don't change reel 1. | Existing batch | Other timelines remain unchanged and their approved previews remain usable. | Sequence-scoped mutation; project-global version still invalidates other previews. Content unchanged, preview independence incomplete. | G |
+| 090 | Only adjust subtitles in reel 3; don't change reel 1. | Existing batch | Other timelines remain unchanged and their approved previews remain usable. | Sequence-scoped mutation; new fingerprint checks preserve unchanged reel previews across global version updates. Legacy previews without a hash still require re-rendering. | C |
 | 091 | Export reels 1 and 4 only. | Existing batch | Approve each individually, no automatic export of others. | Per-sequence preview and clean-export gate; UI selects individual reels. | C |
 
 ## U6 — Create for Me / Create with Me and non-destructive control
@@ -187,14 +187,14 @@ Code trace: `backend/services/preview_policy.py`, `backend/routers/render.py`, `
 
 ## Results summary
 
-130 scenarios: 29 code-supported, 34 model/device-dependent, 39 safe boundary/clarification, 28 gaps. These are classifications, not empirical pass counts. The release gate is **not met**. In particular do not label all prompts as passed: no actual model predictions were collected. 
+130 scenarios: 30 code-supported, 34 model/device-dependent, 39 safe boundary/clarification, 27 gaps. These are classifications, not empirical pass counts. The release gate is **not met**. In particular do not label all prompts as passed: no actual model predictions were collected. 
 
 ### Remaining blockers to the stated vision
 
 - Dense continuous subject/action tracking and verification of every procedural step; exact requested action-only filtering and subjective creative quality.
 - Richer initial structured constraints (exact duration, exact number of cuts, literal title integrity, precise transition/effect/music choices); natural-language model accuracy and accent/code-mix ASR.
 - Expanded scoped revision operations (slowing down, multiple disjoint intervals, scoped audio volume/translation, original-speech karaoke, later voiceover/title changes, conversational variants and redo).
-- Per-reel preview-version independence, visual/procedural repurposing and optional narration/title/music in batch mode. Batch MVP as currently documented is spoken highlights only.
+- Visual/procedural repurposing and optional narration/title/music in batch mode. Per-reel fingerprint reuse is implemented; native validation and legacy migration remain. Batch MVP as currently documented is spoken highlights only.
 - Native playback/capture, upload/retry, Photos/share and real SDR/HDR/translated-script output qualification; no absolute screenshot/DRM claim.
 - Commercial entitlement, payment, cost measurements, reliable provider billing and production deployment; clean exports in production deliberately disabled.
 
@@ -204,3 +204,5 @@ Code trace: `backend/services/preview_policy.py`, `backend/routers/render.py`, `
 3. Use the existing offline creation benchmark with actual captured model responses only when the owner authorizes API spend; missing predictions must remain not_run. Native-device tests follow separately. No simulated model response counts as a genuine pass.
 
 This report is versioned alongside the source. Existing detailed tests: `backend/tests/test_creation_benchmark.py`, `test_multilingual_contracts.py`, `test_process_story.py`, `test_repurpose.py`, `test_constrained_editing.py`, `test_preview_policy.py`, `test_video_color.py`, `test_speech_quality.py`, `test_audio_cleanup.py`, and browser smoke. Latest baseline before audit patches was 494 backend tests and 3 browser tests passing. Subsequent results must be checked separately.
+
+Audit follow-up: independent reel render identity added after the listed baseline. Row for the unchanged reel preview updated to code-supported conditional on new fingerprint-bearing artifacts. Regression verification is separate.

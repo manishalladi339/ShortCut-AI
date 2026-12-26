@@ -279,3 +279,14 @@ only through explicit user decisions, and never fabricate missing speech.
 - The deterministic revision parser refuses negated mutation phrases instead of
   accidentally treating them as permission to edit. Complex preservation
   clauses still require accurate language-model normalization.
+
+## Twenty-seventh implementation batch (independent reel previews)
+- Store SHA-256 fingerprint of complete canonical render inputs except global
+  project version before preview scaling. Approvals, reuse and current artifact
+  checks now allow an unchanged reel across unrelated project revisions.
+- Still bind approval to owner, project, sequence, completed preview and nonfailed
+  QA. Changed render content invalidates approval. Legacy exports without a hash
+  still require the original global version. Source storage immutability remains
+  an assumption; bump fingerprint namespace when renderer policy changes.
+- The simplified UI uses the server-verified current project version for playback,
+  QA repair, approval and delivery. Global optimistic state concurrency is unchanged.

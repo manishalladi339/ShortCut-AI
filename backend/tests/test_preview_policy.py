@@ -99,3 +99,45 @@ def test_failed_clean_export_does_not_expose_download_url(monkeypatch):
         preset="vertical_1080p",job_id="job",storage_key="bad.mp4",
         created_at=now,updated_at=now,qa_status="failed"))
     assert out.download_url is None and out.preview_url is None
+
+
+def test_render_identity_survives_unrelated_version_change_but_not_content_change():
+    from models.render_plan import RenderCaption
+    from services.preview_policy import render_fingerprint, artifact_matches_plan
+    original=make_plan()
+    original.captions=[RenderCaption(id="c",start=0,duration=1000,text="One")]
+    fingerprint=render_fingerprint(original)
+    document={"project_id":"p","sequence_id":"s","project_state_version":7,
+              "render_fingerprint":fingerprint}
+    other_reel_edit=original.model_copy(update={"project_state_version":8})
+    assert render_fingerprint(other_reel_edit)==fingerprint
+    assert artifact_matches_plan(document,other_reel_edit)
+    changed=other_reel_edit.model_copy(deep=True)
+    changed.captions[0].text="Two"
+    assert not artifact_matches_plan(document,changed)
+    assert not artifact_matches_plan(document,other_reel_edit.model_copy(update={"sequence_id":"other"}))
+    assert not artifact_matches_plan({"project_id":"p","sequence_id":"s","project_state_version":7},other_reel_edit)
+    query=preview_approval_query(other_reel_edit,"owner","draft",fingerprint)
+    assert query["sequence_id"]=="s" and query["user_id"]=="owner"
+    assert query["qa_status"]=={"$ne":"failed"}
+    assert query["$or"][0]=={"render_fingerprint":fingerprint}
+    assert query["$or"][1]["project_state_version"]==8
+
+
+def test_export_current_stamp_is_separate_from_original_render_version(monkeypatch):
+    from datetime import datetime,timezone
+    from routers import render
+    from services.preview_policy import render_fingerprint
+    class Storage:
+        def presign_download(self,key,ttl_seconds=3600):
+            return "https://example.invalid/video"
+    monkeypatch.setattr(render,"get_storage",lambda:Storage())
+    plan=make_plan()
+    now=datetime.now(timezone.utc)
+    doc=dict(id="draft",user_id="owner",project_id="p",sequence_id="s",
+        project_state_version=7,render_fingerprint=render_fingerprint(plan),status="completed",
+        preset=PREVIEW_PRESET,job_id="j",storage_key="draft.mp4",created_at=now,updated_at=now)
+    result=render._export_out(doc,plan.model_copy(update={"project_state_version":8}))
+    assert result.project_state_version==7 and result.current_project_state_version==8
+    changed=plan.model_copy(update={"width":720,"project_state_version":8})
+    assert render._export_out(doc,changed).current_project_state_version is None

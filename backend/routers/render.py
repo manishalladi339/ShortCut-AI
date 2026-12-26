@@ -16,7 +16,8 @@ from models.render_plan import RenderPlan
 from services import job_service
 from services.export_recovery import export_updates_from_job
 from services.render_plan import compile_render_plan
-from services.preview_policy import PREVIEW_PRESET, preview_plan, preview_approval_query
+from services.preview_policy import (PREVIEW_PRESET, preview_plan, preview_approval_query,
+                                     render_fingerprint, render_identity_query, artifact_matches_plan)
 from services.rate_limit import enforce_rate_limit
 from services.storage import get_storage
 from services.usage_limits import enforce_daily_render_limit, enforce_render_concurrency
@@ -58,7 +59,7 @@ async def _reconcile_export_from_job(doc: dict) -> dict:
     return {**doc, **updates}
 
 
-def _export_out(doc: dict) -> ExportOut:
+def _export_out(doc: dict, current_plan: RenderPlan | None = None) -> ExportOut:
     download_url = None
     preview_url = None
     if doc.get("storage_key") and doc.get("status") == "completed":
@@ -66,7 +67,19 @@ def _export_out(doc: dict) -> ExportOut:
             preview_url = get_storage().presign_download(doc["storage_key"], ttl_seconds=600)
         elif doc.get("qa_status") != "failed":
             download_url = get_storage().presign_download(doc["storage_key"])
-    return ExportOut(**{**doc, "download_url": download_url, "preview_url": preview_url})
+    current_version = (current_plan.project_state_version
+                       if current_plan is not None and artifact_matches_plan(doc,current_plan) else None)
+    return ExportOut(**{**doc, "download_url": download_url, "preview_url": preview_url,
+                        "current_project_state_version":current_version})
+
+
+async def _current_export_plan(project_id: str, user_id: str, sequence_id: str) -> RenderPlan | None:
+    try:
+        return await compile_render_plan(project_id=project_id,user_id=user_id,sequence_id=sequence_id)
+    except HTTPException:
+        # Historical exports remain available, but cannot approve an edit
+        # whose current source or sequence is no longer valid.
+        return None
 
 
 @router.post("/{project_id}/render-plan", response_model=RenderPlan)
@@ -109,11 +122,13 @@ async def create_export(
         )
 
     db = get_db()
+    canonical_plan = plan
+    fingerprint = render_fingerprint(canonical_plan)
     if body.preset == PREVIEW_PRESET:
         plan = preview_plan(plan)
     else:
         approved = await db.exports.find_one(
-            preview_approval_query(plan, user["id"], body.approved_preview_id)
+            preview_approval_query(canonical_plan, user["id"], body.approved_preview_id, fingerprint)
         )
         if not approved or not approved.get("storage_key"):
             raise HTTPException(status_code=409, detail={"error": {
@@ -135,7 +150,7 @@ async def create_export(
             "user_id": user["id"],
             "project_id": project_id,
             "sequence_id": plan.sequence_id,
-            "project_state_version": plan.project_state_version,
+            **render_identity_query(canonical_plan,fingerprint),
             "preset": body.preset,
             "status": {"$in": ["queued", "rendering", "completed"]},
         },
@@ -144,7 +159,7 @@ async def create_export(
     )
     if existing:
         existing = await _reconcile_export_from_job(existing)
-        return _export_out(existing)
+        return _export_out(existing,canonical_plan)
 
     # Only new render work consumes existing beta resource protections.
     await enforce_rate_limit(
@@ -163,6 +178,7 @@ async def create_export(
         "project_id": project_id,
         "sequence_id": plan.sequence_id,
         "project_state_version": plan.project_state_version,
+        "render_fingerprint": fingerprint,
         "status": "queued",
         "active": True,
         "preset": body.preset,
@@ -186,7 +202,7 @@ async def create_export(
                 "user_id": user["id"],
                 "project_id": project_id,
                 "sequence_id": plan.sequence_id,
-                "project_state_version": plan.project_state_version,
+                **render_identity_query(canonical_plan,fingerprint),
                 "preset": body.preset,
                 "status": {"$in": ["queued", "rendering", "completed"]},
             },
@@ -195,7 +211,7 @@ async def create_export(
         )
         if existing:
             existing = await _reconcile_export_from_job(existing)
-            return _export_out(existing)
+            return _export_out(existing,canonical_plan)
         raise HTTPException(
             status_code=409,
             detail={
@@ -218,7 +234,7 @@ async def create_export(
             "status": "failed", "active": False, "updated_at": utc_now(),
         }})
         raise
-    return _export_out(doc)
+    return _export_out(doc,canonical_plan)
 
 
 @router.get("/{project_id}/exports", response_model=list[ExportOut])
@@ -236,7 +252,12 @@ async def list_exports(
         .to_list(limit)
     )
     reconciled = [await _reconcile_export_from_job(doc) for doc in docs]
-    return [_export_out(doc) for doc in reconciled]
+    plans={}
+    for doc in reconciled:
+        sid=doc["sequence_id"]
+        if sid not in plans:
+            plans[sid]=await _current_export_plan(project_id,user["id"],sid)
+    return [_export_out(doc,plans[doc["sequence_id"]]) for doc in reconciled]
 
 
 @router.get("/{project_id}/exports/{export_id}", response_model=ExportOut)
@@ -255,4 +276,5 @@ async def get_export(
             detail={"error": {"code": "resource.not_found", "message": "Export not found"}},
         )
     doc = await _reconcile_export_from_job(doc)
-    return _export_out(doc)
+    plan=await _current_export_plan(project_id,user["id"],doc["sequence_id"])
+    return _export_out(doc,plan)

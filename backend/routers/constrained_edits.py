@@ -179,7 +179,10 @@ async def create_qa_fix_proposal(
             "Export QA is not available yet",
             409,
         )
-    if int(export_doc.get("project_state_version") or 0) != int(state["version"]):
+    from services.preview_policy import artifact_matches_plan
+    from services.render_plan import compile_render_plan
+    current_plan=await compile_render_plan(project_id=project_id,user_id=user["id"],sequence_id=export_doc["sequence_id"])
+    if current_plan.project_state_version!=state["version"] or not artifact_matches_plan(export_doc,current_plan):
         raise HTTPException(
             status_code=409,
             detail={

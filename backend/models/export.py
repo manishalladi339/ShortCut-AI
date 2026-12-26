@@ -19,6 +19,8 @@ class ExportOut(BaseModel):
     project_id: str
     sequence_id: str
     project_state_version: int
+    render_fingerprint: str | None = None
+    current_project_state_version: int | None = None
     status: str
     preset: str
     job_id: str

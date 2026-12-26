@@ -35,6 +35,8 @@ export interface ExportArtifact {
   project_id: string;
   sequence_id: string;
   project_state_version: number;
+  render_fingerprint?: string | null;
+  current_project_state_version?: number | null;
   status: string;
   preset: string;
   job_id: string;
@@ -59,7 +61,7 @@ export const exportsApi = {
       body,
     }),
   list: (projectId: string) =>
-    api<ExportArtifact[]>(`/projects/${projectId}/exports`),
+    api<ExportArtifact[]>(`/projects/${projectId}/exports?limit=100`),
   get: (projectId: string, exportId: string) =>
     api<ExportArtifact>(`/projects/${projectId}/exports/${exportId}`),
 };

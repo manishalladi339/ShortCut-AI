@@ -23,8 +23,13 @@ import VoiceInstruction from "@/src/components/VoiceInstruction";
 type Picked = { uri: string; name: string; mime: string; size: number; kind: "video" | "image" };
 const pause = (ms:number) => new Promise<void>(resolve => setTimeout(resolve,ms));
 function activeVideo(state:ProjectState) { return state.sequences.find(s=>s.id===state.active_sequence_id)?.tracks.find(t=>t.kind==="video"); }
+function isCurrentArtifact(artifact:ExportArtifact,state:ProjectState) {
+  return (artifact.current_project_state_version===undefined
+    ? artifact.project_state_version
+    : artifact.current_project_state_version)===state.version;
+}
 function findArtifact(rows:ExportArtifact[],state:ProjectState,sequenceId:string) {
-  const current=rows.filter(x=>x.sequence_id===sequenceId&&x.project_state_version===state.version&&x.status==="completed"&&(x.preview_url||x.download_url));
+  const current=rows.filter(x=>x.sequence_id===sequenceId&&isCurrentArtifact(x,state)&&x.status==="completed"&&(x.preview_url||x.download_url));
   return current.find(x=>Boolean(x.download_url))??current.find(x=>Boolean(x.preview_url))??null;
 }
 function message(error:unknown) { return (error as {message?:string})?.message ?? String(error); }
@@ -139,7 +144,10 @@ export default function CreateVideo() {
     if(queued.status!=="completed")await waitJob(queued.job_id);
     const done=await exportsApi.get(projectId,queued.id);
     if(done.status!=="completed"||!(done.preview_url||done.download_url))throw new Error("Video completed without a playback URL.");
-    setArtifacts(old=>[done,...old.filter(a=>a.id!==done.id)]);
+    if(!isCurrentArtifact(done,s))throw new Error("The edit changed during rendering. Reopen the project.");
+    const refreshed=await exportsApi.list(projectId).catch(()=>null);
+    if(refreshed)setArtifacts(refreshed);
+    else setArtifacts(old=>[done,...old.filter(a=>a.id!==done.id)]);
     if(show)setResult(done);
     return done;
   }
@@ -169,7 +177,7 @@ export default function CreateVideo() {
     }catch(e){setError(message(e));}finally{inFlight.current=false;setBatchProgress(null);setPhase(null);}
   }
   async function approveExport(){
-    if(!id||!state||!result?.preview_url||result.project_state_version!==state.version||busy||inFlight.current)return;
+    if(!id||!state||!result?.preview_url||!isCurrentArtifact(result,state)||busy||inFlight.current)return;
     inFlight.current=true;setError("");
     try{await render(id,state,result.id,result.sequence_id);}catch(e){setError(message(e));}finally{inFlight.current=false;setPhase(null);}
   }
@@ -282,7 +290,7 @@ export default function CreateVideo() {
     else{setChange(combined);await prepareChange(combined);}
   }
   async function prepareQualityRepair(){
-    if(!id||!state||!result||busy||inFlight.current||result.project_state_version!==state.version)return;
+    if(!id||!state||!result||busy||inFlight.current||!isCurrentArtifact(result,state))return;
     if(!result.qa_report?.issues.some(issue=>issue.auto_fixable))return;
     inFlight.current=true;setError("");setPhase("plan");setProposal(null);
     try{
@@ -301,13 +309,13 @@ export default function CreateVideo() {
     try{const s=await api<ProjectState>("/projects/"+id+"/versions/"+undoVersion+"/restore",{method:"POST",body:{expected_version:state.version}});setUndoVersion(null);await render(id,s);}catch(e){setError(message(e));}finally{inFlight.current=false;setPhase(null);}
   }
   async function refreshPlayback(){
-    if(!id||!state||!result||busy||inFlight.current||result.project_state_version!==state.version)return;
+    if(!id||!state||!result||busy||inFlight.current||!isCurrentArtifact(result,state))return;
     inFlight.current=true;setError("");setPhase("refreshPlayback");
     try{
       // Refresh an existing owner-authorized capability; no render, upload
       // or AI request. Remount the player even if the URL is unchanged.
       const fresh=await exportsApi.get(id,result.id);
-      if(fresh.project_state_version!==state.version||fresh.sequence_id!==result.sequence_id||
+      if(!isCurrentArtifact(fresh,state)||fresh.sequence_id!==result.sequence_id||
           fresh.status!=="completed"||!(fresh.preview_url||fresh.download_url)){
         setResult(null);throw new Error(t("retry"));
       }
@@ -316,10 +324,11 @@ export default function CreateVideo() {
     }catch(e){setError(message(e));}finally{inFlight.current=false;setPhase(null);}
   }
   async function saveOrShare(action:"save"|"share"){
-    if(!id||!state||!result||busy||inFlight.current||result.project_state_version!==state.version)return;
+    if(!id||!state||!result||busy||inFlight.current||!isCurrentArtifact(result,state))return;
     inFlight.current=true;setError("");setPhase("downloadExport");
     try{
       const fresh=await exportsApi.get(id,result.id);
+      if(!isCurrentArtifact(fresh,state)||fresh.sequence_id!==result.sequence_id)throw new Error(t("retry"));
       await deliverExport(fresh,action);
       if(action==="save"&&Platform.OS!=="web")Alert.alert(t("savedPhotos"));
     }catch(e){setError(message(e));}finally{inFlight.current=false;setPhase(null);}

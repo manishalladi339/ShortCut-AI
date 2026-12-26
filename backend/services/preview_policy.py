@@ -1,5 +1,7 @@
 """Server-owned draft render policy; never trust a client-supplied watermark flag."""
 from copy import deepcopy
+import hashlib
+import json
 from models.render_plan import RenderPlan
 
 PREVIEW_PRESET = "preview_480p"
@@ -36,13 +38,39 @@ def preview_plan(plan: RenderPlan) -> RenderPlan:
     return plan.model_copy(update={"width": width, "height": height, "clips": clips})
 
 
-def preview_approval_query(plan: RenderPlan, user_id: str, preview_id: str | None) -> dict:
+def render_fingerprint(plan: RenderPlan) -> str:
+    """Hash the full canonical render inputs, excluding only project version.
+
+    The source storage objects are assumed immutable after confirmation.
+    Bump the policy namespace if future rendering semantics change.
+    """
+    data=plan.model_dump(mode="json",exclude={"project_state_version"})
+    encoded=json.dumps(data,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False)
+    return hashlib.sha256(("shortcut-render-v1\n"+encoded).encode("utf-8")).hexdigest()
+
+
+def render_identity_query(plan: RenderPlan, fingerprint: str) -> dict:
+    return {"$or":[{"render_fingerprint":fingerprint},
+        {"render_fingerprint":{"$exists":False},"project_state_version":plan.project_state_version}]}
+
+
+def artifact_matches_plan(doc: dict, plan: RenderPlan, fingerprint: str | None = None) -> bool:
+    if doc.get("project_id")!=plan.project_id or doc.get("sequence_id")!=plan.sequence_id:
+        return False
+    if "render_fingerprint" in doc:
+        return doc["render_fingerprint"] == (fingerprint or render_fingerprint(plan))
+    # Legacy artifacts cannot be assumed identical across versions.
+    return doc.get("project_state_version")==plan.project_state_version
+
+
+def preview_approval_query(plan: RenderPlan, user_id: str, preview_id: str | None,
+                           fingerprint: str | None = None) -> dict:
     return {
         "id": preview_id,
         "user_id": user_id,
         "project_id": plan.project_id,
         "sequence_id": plan.sequence_id,
-        "project_state_version": plan.project_state_version,
+        **(render_identity_query(plan,fingerprint) if fingerprint else {"project_state_version":plan.project_state_version}),
         "preset": PREVIEW_PRESET,
         "status": "completed",
         "qa_status": {"$ne": "failed"},
