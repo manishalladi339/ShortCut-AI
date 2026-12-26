@@ -5,6 +5,7 @@ import uuid
 from datetime import timedelta
 from pymongo.errors import DuplicateKeyError
 from services.analysis_cache import analysis_signature
+from services.video_color import source_color_error
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
@@ -68,6 +69,9 @@ async def analyze_asset(
     db = get_db()
     asset = await _owned_ready_asset(asset_id, user["id"])
 
+    color_error=source_color_error(asset.get("kind"),asset.get("media_metadata"))
+    if color_error:
+        raise HTTPException(422,detail={"error":{"code":"media.unsupported_color","message":color_error}})
     if not settings.OPENAI_API_KEY:
         raise HTTPException(status_code=503, detail="AI is not configured. Quick Cut is still available.")
     signature = analysis_signature(asset)
