@@ -133,6 +133,13 @@ async def create_ai_edit_plan(
         await prepare_output_languages(plan, state, body.output_languages, include_captions=body.include_captions)
         if reference:
             apply_reference_style(plan, reference, body.objective or "", allow_color=body.reference_color_grading)
+            if body.reference_transitions:
+                from services.reference_transitions import load_reference_boundaries, apply_boundary_fades
+                boundaries=await load_reference_boundaries(user["id"],body.reference_asset_ids or [body.reference_asset_id])
+                sequence=next(s for s in state["sequences"] if s["id"]==state["active_sequence_id"])
+                tps=sequence["timebase"]["numerator"]/sequence["timebase"]["denominator"]
+                apply_boundary_fades(plan["operations"],boundaries,tps)
+                plan["reference_style"]={**reference,"boundary_fades":boundaries}
     apply_music_ducking_policy(plan, body)
     apply_source_cleanup(plan, body)
     plan["evaluation"] = evaluate_plan(plan)
