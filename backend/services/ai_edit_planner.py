@@ -144,7 +144,7 @@ async def build_plan(
     records = [record for record in records if record["asset_id"] in assets]
     if not records:
         raise HTTPException(409, detail="Analyze your original footage first; a reference is not source footage.")
-    if body.locale:
+    if body.locale or body.required_visual_action:
         records = [r for r in records if r.get("asset_id") in assets and
                    r.get("analysis_signature") == analysis_signature(assets[r["asset_id"]])]
         if not records:
@@ -240,8 +240,12 @@ async def build_plan(
                 }
             )
 
-    visual_only = not candidates and not body.include_speakers and not body.exclude_speakers
-    if visual_only:
+    action_mode=bool(body.required_visual_action)
+    if action_mode:
+        from services.action_filter import action_candidates
+        candidates=await action_candidates(records,assets,body,query_vector)
+    visual_only = action_mode or (not candidates and not body.include_speakers and not body.exclude_speakers)
+    if visual_only and not action_mode:
         if reference_style:
             from services.reference_style import visual_pacing
             min_clip, max_clip, max_clips = visual_pacing(body, reference_style)
@@ -255,7 +259,7 @@ async def build_plan(
             body = original_body
             candidates = build_visual_story_candidates(visual_candidates, assets, query_vector,
                 min_clip_sec=body.min_clip_sec, max_clip_sec=body.max_clip_sec)
-    process_mode = body.story_strategy == "process" and not body.include_speakers and not body.exclude_speakers
+    process_mode = not action_mode and body.story_strategy == "process" and not body.include_speakers and not body.exclude_speakers
     if process_mode:
         # Include real visual actions even when another part of the source
         # has speech. Do not demote an essential step to optional B-roll.
@@ -286,7 +290,7 @@ async def build_plan(
                 "code": "planner.process_coverage",
                 "message": "I cannot retain evidence from every source within this duration. Try a longer video or fewer source clips.",
             }})
-    elif body.director_mode == "multi_asset":
+    elif body.director_mode == "multi_asset" and not action_mode:
         chosen = select_multi_asset_candidates(
             candidates,
             target_duration_sec=body.target_duration_sec,
@@ -319,7 +323,12 @@ async def build_plan(
             },
         )
 
-    if process_mode:
+    if action_mode:
+        narrative=chronological_visual_narrative(chosen,assets)
+        ordered=sorted(chosen,key=lambda item:(str(assets[item["asset_id"]].get("created_at") or ""),item["asset_id"],item["start"]))
+        for i,candidate in enumerate(ordered):
+            candidate["narrative_role"]="hook" if i==0 else "payoff" if i==len(ordered)-1 else "body"
+    elif process_mode:
         ordered = chosen
         for i, candidate in enumerate(ordered):
             candidate["narrative_role"] = "hook" if i == 0 else "payoff" if i == len(ordered)-1 else "body"
@@ -483,7 +492,7 @@ async def build_plan(
         asset = assets.get(candidate["asset_id"]) or {}
 
         reframe = None
-        if body.smart_reframe:
+        if body.smart_reframe and not action_mode:
             reframe = build_reframe_suggestion(
                 record=record,
                 start=float(candidate["start"]),
@@ -517,7 +526,7 @@ async def build_plan(
             ]
             dead_air_removed = 0.0
 
-        if not visual_only or process_mode:
+        if not visual_only or process_mode or action_mode:
             source_segments = protect_speech_ranges(record, source_segments)
             if not source_segments:
                 raise HTTPException(422, detail={"error": {
@@ -540,7 +549,7 @@ async def build_plan(
         for part_index, source_segment in enumerate(source_segments):
             # Motion keyframes belong to the individual retained clip, not
             # the pre-compaction source window. Recompute for each part.
-            if body.smart_reframe:
+            if body.smart_reframe and not action_mode:
                 reframe = build_reframe_suggestion(
                     record=record, start=float(source_segment["start"]),
                     end=float(source_segment["end"]), source_width=asset.get("width"),
@@ -583,6 +592,7 @@ async def build_plan(
                             ],
                             "source_unit_index": candidate["unit_index"],
                             "source_kind": "visual" if candidate_visual else "transcript",
+                            **({"required_visual_action":body.required_visual_action,"strict_action_range":candidate["strict_action_range"]} if action_mode else {}),
                             **({"source_observation_index": candidate["unit_index"]} if candidate_visual else {}),
                             "source_part_index": part_index,
                             "source_part_count": part_count,
@@ -832,7 +842,7 @@ async def build_plan(
                     }
                 )
 
-        if body.include_captions and (not visual_only or process_mode):
+        if body.include_captions and (not visual_only or process_mode or action_mode):
             from services.output_languages import source_language_code
             prefs=body.output_languages
             uses_narration=(prefs.caption_source=="narration" or
