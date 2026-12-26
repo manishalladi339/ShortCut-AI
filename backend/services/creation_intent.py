@@ -18,7 +18,7 @@ def apply_brief(body: CreateAIEditPlanRequest, content: str) -> CreateAIEditPlan
         data = strict_json_object(content)
         allowed = {"objective","clarification","reel_count","target_duration_sec",
                    "include_captions","remove_dead_air","smart_reframe","music_ducking","music_beat_sync","use_selected_music","exact_duration","exact_cut_count","preserve_all_source",
-                   "reference_color_grading","audio_cleanup","story_strategy","required_visual_action","output_languages"}
+                   "reference_color_grading","reference_transitions","audio_cleanup","story_strategy","required_visual_action","output_languages"}
         if set(data)-allowed:
             raise ValueError("Unknown editing requirement")
         question = data.get("clarification")
@@ -54,7 +54,7 @@ def apply_brief(body: CreateAIEditPlanRequest, content: str) -> CreateAIEditPlan
             updates["max_clips"]=cuts+1
         if data.get("exact_duration") is True and duration is None:
             raise ValueError("Exact duration requires an explicit duration")
-        for key in ("include_captions", "remove_dead_air", "smart_reframe", "music_ducking", "music_beat_sync", "reference_color_grading","exact_duration","preserve_all_source"):
+        for key in ("include_captions", "remove_dead_air", "smart_reframe", "music_ducking", "music_beat_sync", "reference_color_grading", "reference_transitions","exact_duration","preserve_all_source"):
             if key in data and data[key] is not None:
                 if type(data[key]) is not bool:
                     raise ValueError("Invalid " + key)
@@ -134,6 +134,7 @@ async def interpret_creation(body: CreateAIEditPlanRequest, context: list[dict])
         "use_selected_music (false only when explicitly requesting no added/background music; true only when explicitly requesting added music; otherwise null). An explicitly selected music file is used by default unless the brief forbids it. Never infer an asset ID, invent music or treat preserving existing source audio as a request to add music. If added music is requested but no audio asset is selected, ask the creator to choose an authorized audio file in their language. "
         "reference_color_grading (true ONLY if the creator explicitly asks to copy the reference color grade; "
         "false when the creator asks to preserve original appearance, otherwise null). "
+        "reference_transitions (true only when specifically requesting matching a selected reference's opening/closing fades or transitions; false if explicitly disabled; otherwise null). Only measured simple boundary fades are supported, not exact effect recreation. If the creator requests every exact transition/effect, clarify this limit. "
         "Uploading a reference alone never authorizes a color change. "
         "audio_cleanup (light only when explicitly asked to reduce background noise or clean recorded audio; "
         "strong only when explicitly asking for strong noise reduction; off if asked to keep audio untouched; "
