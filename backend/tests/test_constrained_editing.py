@@ -802,3 +802,34 @@ def test_new_variant_creates_empty_independent_sequence_without_altering_origina
     assert variant["id"]==result["active_sequence_id"] and variant["metadata"]["variant_of"]=="seq"
     assert not variant["captions"] and all(not track["clips"] for track in variant["tracks"])
     assert len(state["sequences"])==1
+
+
+def test_exact_multilingual_revisions_use_same_reviewed_operations_without_ai():
+    from services.edit_intent_language import direct_edit_instruction
+    for locale,phrase in [("en","Make captions smaller."),("hi","कैप्शन छोटे करो"),
+        ("te","క్యాప్షన్లు చిన్నగా చేయండి"),("ta","கேப்ஷன்களை சிறியதாக்குங்க"),
+        ("kn","ಕ್ಯಾಪ್ಷನ್ ಚಿಕ್ಕದಾಗಿಸಿ"),("ml","ക്യാപ്ഷൻ ചെറുതാക്കൂ")]:
+        command,review=direct_edit_instruction(phrase,locale)
+        assert command=="make captions smaller" and phrase in review
+        proposal=build_constrained_proposal(project_id="project-1",user_id="user-1",
+            state=_state(),instruction=command)
+        assert proposal["interpreted_intents"]==["restyle_captions"]
+        assert all(o["component"]=="captions" for o in proposal["operations"])
+    for locale,phrase in [("en","Lower the music"),("hi","म्यूजिक कम करो"),
+        ("te","మ్యూజిక్ తగ్గించండి"),("ta","மியூசிக்கை குறைங்க"),
+        ("kn","ಮ್ಯೂಸಿಕ್ ಕಡಿಮೆ ಮಾಡಿ"),("ml","മ്യൂസിക് കുറയ്ക്കൂ")]:
+        command,_=direct_edit_instruction(phrase,locale)
+        proposal=build_constrained_proposal(project_id="project-1",user_id="user-1",
+            state=_state(),instruction=command)
+        assert proposal["interpreted_intents"]==["lower_music"]
+        assert all(o["component"]=="music" for o in proposal["operations"])
+
+
+def test_direct_commands_never_ignore_negation_scope_or_compound_instructions():
+    from services.edit_intent_language import direct_edit_instruction
+    for phrase in ("Do not lower the music","Lower the music and remove captions",
+                   "Make captions smaller in the intro","Lower the music from 5 to 10 seconds",
+                   "Maybe lower the music?","Lower the music, but not on reel 2"):
+        assert direct_edit_instruction(phrase,"en") is None
+    assert direct_edit_instruction("మ్యూజిక్ తగ్గించండి కానీ మొదట్లో కాదు","te") is None
+    assert direct_edit_instruction("Make captions smaller","te") is None
