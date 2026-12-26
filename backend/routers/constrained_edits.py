@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from core.config import settings
 from services.ai_meter import project_ai_scope
+from services.ai_consent import require_ai_consent
 from core.deps import get_current_user
 from core.security import utc_now
 from db.mongo import get_db
@@ -107,6 +108,7 @@ async def _prepare_locked_edit(project_id,body,user,state,signature,lock_key,tok
         elif body.locale and settings.OPENAI_API_KEY and not direct_variant and not parse_voiceover_command(instruction):
             if not settings.AI_FEATURES_ENABLED:
                 raise _error("ai.disabled", "AI editing is temporarily unavailable", 503)
+            await require_ai_consent(user["id"])
             await enforce_rate_limit(
                 scope="ai.locale_edit", key=user["id"], limit=settings.AI_PLAN_RATE_LIMIT,
                 window_seconds=settings.EXPENSIVE_ACTION_RATE_WINDOW_SEC,
