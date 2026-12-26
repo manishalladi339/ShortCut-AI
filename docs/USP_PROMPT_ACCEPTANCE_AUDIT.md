@@ -1,4 +1,4 @@
-# ShortCut AI — Core USP prompt acceptance audit
+| 088 | Make five reels, add titles and background music to each. | One source, authorized audio chosen, explicit title language | Individual generated titles and selected music. | Per-reel title generation or exact literal text, bounded selected music with fades and optional ducking. No automatic licensed-track discovery; asks for a file when missing. Live editorial quality and native flow unverified. | M |
 
 Date: 26 December 2026. Code baseline: `d0e171bd93f98f17fc6917e46024de71720cc72a` (including the three audit-driven patches). This is an engineering prediction report, **not** a live AI evaluation or physical iPhone test. No provider calls or local app tests were made. Every row is a manually constructed creator scenario traced to the actual implementation; existing synthetic tests and new prompt-derived tests exercise some downstream contracts, not every raw prompt. The prompt adapter is probabilistic. For every M row, the predicted downstream behaviour assumes the model correctly normalizes the instruction and produces valid JSON; C also assumes the stated inputs/normalized command and required assets exist. None of these labels is a live-model pass.
 
@@ -187,14 +187,14 @@ Code trace: `backend/services/preview_policy.py`, `backend/routers/render.py`, `
 
 ## Results summary
 
-130 scenarios: 34 code-supported, 42 model/device-dependent, 39 safe boundary/clarification, 15 gaps. These are classifications, not empirical pass counts. The release gate is **not met**. In particular do not label all prompts as passed: no actual model predictions were collected. 
+130 scenarios: 34 code-supported, 45 model/device-dependent, 39 safe boundary/clarification, 12 gaps. These are classifications, not empirical pass counts. The release gate is **not met**. In particular do not label all prompts as passed: no actual model predictions were collected. 
 
 ### Remaining blockers to the stated vision
 
 - Dense continuous subject/action tracking and verification of every procedural step; exact requested action-only filtering and subjective creative quality.
 - Richer initial structured constraints (exact duration, exact number of cuts, precise transition/effect/music choices); natural-language model accuracy and accent/code-mix ASR.
 - Expanded scoped revision operations (slowing down, multiple disjoint intervals, scoped audio volume/translation, within-phrase karaoke, later voiceover/title changes, conversational variants and redo).
-- Visual/procedural repurposing and optional narration/title/music in batch mode. Per-reel fingerprint reuse is implemented; native validation and legacy migration remain. Batch MVP as currently documented is spoken highlights only.
+- Visual/procedural repurposing and per-reel narration/title/selected-music paths are implemented, subject to configuration and qualification. Per-reel fingerprint reuse is implemented; native validation, creative quality and legacy migration remain.
 - Native playback/capture, upload/retry, Photos/share and real SDR/HDR/translated-script output qualification; no absolute screenshot/DRM claim.
 - Commercial entitlement, payment, cost measurements, reliable provider billing and production deployment; clean exports in production deliberately disabled.
 
@@ -224,3 +224,8 @@ Audit follow-up: explicit no-omissions mode implemented, one row moves to M subj
 Audit follow-up: visual-first batch mode supports sufficiently grounded distinct passages from silent or procedural footage. One row moves to M pending regression and real editorial evaluation; full recipe completeness is not guaranteed.
 
 Audit follow-up: bounded automatic safe repair/recheck is implemented. Row 111 stays G because measured-cue defects can require evidence-aware repair that is not yet implemented; the loop must not manufacture new timing.
+
+
+Audit follow-up (batch 37): per-reel narration, generated titles and user-selected music now reuse the standard output-language and measured narration pipelines. The conversational creator supports choosing authorized music in six languages and respects explicit no-music instructions. Rows 087 and 088 move to M, not empirical passes. Initial batch regression checkpoint: 525 backend tests and three browser tests passed, with frontend/release CI green; final combined revision must be independently verified. No live provider calls made.
+
+Audit follow-up (batch 38): multi-reference selection accepts up to three distinct ready references, validates ownership before analysis, combines measured shot pace and shared generic aesthetic enums, and defaults conflicting categories to neutral. Row 067 moves to M; latest combined CI and physical device checks are pending. Reference content is still never reused. This is not exact style cloning.
