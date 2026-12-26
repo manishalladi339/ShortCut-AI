@@ -25,10 +25,11 @@ from services.ai_meter import reserve_call, record_response
 from services.storage import materialize
 from services.scene_detection import detect_scenes
 from services.frame_sampler import extract_frames
+from services.video_color import source_color_error
 from services.audio_extract import has_audio_stream, extract_mono_16k
 from services.rhythm_detection import detect_rhythm_events
 
-VERSION = 1
+VERSION = 2
 # Subtle generic presets; no exact color matching or reference-image reuse.
 COLOR_FILTERS = {
     "warm": "colorbalance=rs=.035:bs=-.035:rm=.025:bm=-.025",
@@ -123,6 +124,9 @@ async def load_reference_style(user_id, asset_id):
     asset = await db.assets.find_one(selector, {"_id":0})
     if not asset:
         raise error("Choose a ready reference video you have uploaded.", 409)
+    color_error=source_color_error("video",asset.get("media_metadata"))
+    if color_error:
+        raise error(color_error,422)
     key = hashlib.sha256(json.dumps([VERSION, asset_id, asset["size_bytes"], asset["storage_key"],
                       settings.SCENE_DETECTION_THRESHOLD, settings.VISION_MODEL, settings.VISION_PROVIDER,
                       bool(settings.OPENAI_API_KEY)]).encode()).hexdigest()
