@@ -422,6 +422,15 @@ export default function CreateVideo() {
   const protectedAssets=new Set(state?.sequences.flatMap(s=>s.tracks.flatMap(t=>t.clips.map(c=>c.asset_id)))??[]);
   const reels=state?.sequences.filter(s=>s.metadata?.repurpose)??[];
   const currentSequenceId=selectedSequenceId??state?.active_sequence_id;
+  const initialCompliance=state?.sequences.find(s=>s.id===currentSequenceId)?.metadata?.instruction_compliance as {issues?:Array<{code:string;message:string;severity:string}>}|undefined;
+  const initialNotes=Array.isArray(initialCompliance?.issues)?initialCompliance.issues.filter(i=>i.severity==="warning"):[];
+  const initialNoteKeys={
+    "intent.duration_variance":"editNoteDuration",
+    "intent.missing_captions":"editNoteCaptions",
+    "intent.music_alignment":"editNoteMusic",
+    "intent.visual_retime_unavailable":"editNoteRetime",
+    "intent.reference_transitions":"editNoteReference",
+  } as const;
   const isPreview=result?.preset==="preview_480p";
   const url=isPreview?result?.preview_url:result?.download_url;
   return <SafeAreaView style={{flex:1,backgroundColor:colors.bg}}>
@@ -500,6 +509,10 @@ export default function CreateVideo() {
       </View>}
       {phase&&<View style={{gap:10,alignItems:"center",padding:18}}><ActivityIndicator color={colors.aiAccent}/><Text style={{color:colors.textHigh}}>{t(phase)}{phase==="upload"&&uploadProgress!==null?" · "+Math.round(uploadProgress*100)+"%":""}</Text></View>}
       {error!==""&&<View testID="create-error" style={{padding:14,borderRadius:12,backgroundColor:colors.surface1,gap:6}}><Text style={{color:colors.danger}}>{t("retry")}</Text><Text selectable style={{color:colors.textMedium,fontSize:12}}>{error}</Text></View>}
+      {hasEdit&&initialNotes.length>0&&<View testID="initial-edit-notes" style={{padding:12,gap:6,borderRadius:12,backgroundColor:colors.surface1}}>
+        <Text style={[typography.bodyMed,{color:colors.textHigh}]}>{t("initialEditNotes")}</Text>
+        {initialNotes.map((note,i)=>{const key=initialNoteKeys[note.code as keyof typeof initialNoteKeys];return <Text key={note.code+i} style={{color:colors.textMedium}}>{key?t(key):note.message}</Text>;})}
+      </View>}
       {hasEdit&&!url&&!busy&&<Button label={t("preview")} onPress={()=>create("render")}/>}
       {url&&<>
         <View style={{height:360,backgroundColor:"#000",borderRadius:16,overflow:"hidden"}}>
