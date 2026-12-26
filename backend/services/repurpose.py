@@ -27,6 +27,8 @@ from services.ai_meter import reserve_call, record_response
 from services.highlight_scoring import heuristic_highlight_score
 from services.reframing import build_reframe_suggestion
 from services.dense_tracking import refine_subject_reframe
+from services.music_alignment import align_music, scan_onsets
+import asyncio
 from services.dead_air import compact_source_ranges
 from services.speech_quality import protect_speech_ranges, verified_source_cues, SpeechQualityError
 from services.output_languages import LANGUAGES, localized_copy, translated_caption, prepare_output_languages
@@ -473,6 +475,10 @@ async def prepare_reel_output(seq, row, body, user_id, project_id, music_asset=N
         available = round(float(music_asset.get("duration_sec") or 0) * 1000)
         if source_start + end > available:
             raise fail("Selected music is too short to cover this reel. Choose a longer audio asset.")
+        alignment=None
+        if body.music_beat_sync:
+            source_start,alignment=await align_music(music_asset,plan["operations"],start_tick=source_start,
+                duration_ticks=end,ticks_per_second=1000,onsets=music_asset.get("_alignment_onsets"))
         fade, _ = bounded_fade_ticks(clip_duration_ticks=end, ticks_per_second=1000,
                                      requested_fade_sec=body.music_fade_sec)
         transition = {"kind": "fade", "duration": fade} if fade else None
@@ -485,7 +491,7 @@ async def prepare_reel_output(seq, row, body, user_id, project_id, music_asset=N
                         "source_duration": end, "volume": body.music_volume,
                         "transition_in": transition, "transition_out": transition,
                         "metadata": {"ai_plan": True, "music_bed": True,
-                                     "user_selected_music": True}}})
+                                     "user_selected_music": True, **({"music_alignment":alignment} if alignment else {})}}})
         apply_music_ducking_policy(plan, body)
     # Validate canonical clips/cues before changing the sequence.
     tracks = {t["id"]: [] for t in seq["tracks"]}
@@ -598,6 +604,9 @@ async def generate_repurpose_sequences(project,state,body,user_id):
             if any(source_start+round(seq["metadata"]["edited_duration_sec"]*1000)>available
                    for seq in sequences):
                 raise fail("Selected music is too short to cover every reel. Choose a longer audio asset.")
+        if music_asset and body.music_beat_sync:
+            music_asset={**music_asset,"_alignment_onsets":await asyncio.to_thread(scan_onsets,music_asset,body.music_source_start_sec,
+                max(seq["metadata"]["edited_duration_sec"] for seq in sequences))}
         enhanced=bool(prefs.voiceover_language or prefs.overlay_request or prefs.original_audio!="preserve" or music_asset)
         if enhanced:
             for seq,row in zip(sequences,selected,strict=True):
