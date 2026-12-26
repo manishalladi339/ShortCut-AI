@@ -133,6 +133,7 @@ class ApplyAIEditPlanRequest(BaseModel):
 class CreateAIEditPlanRequest(BaseModel):
     objective: str | None = Field(default=None, max_length=2000)
     reference_asset_id: str | None = Field(default=None, max_length=120)
+    reference_asset_ids: list[str] = Field(default_factory=list, max_length=3)
     reference_color_grading: bool = False
     audio_cleanup: Literal["off", "light", "strong"] = "off"
     story_strategy: Literal["auto", "speech", "process"] = "auto"
@@ -174,6 +175,12 @@ class CreateAIEditPlanRequest(BaseModel):
 
     @model_validator(mode="after")
     def director_mode_limits(self) -> "CreateAIEditPlanRequest":
+        if self.reference_asset_id and self.reference_asset_ids:
+            raise ValueError("Choose either one legacy reference or a list of references")
+        if any(not value.strip() or len(value)>120 for value in self.reference_asset_ids):
+            raise ValueError("Invalid reference asset ID")
+        if len(set(self.reference_asset_ids))!=len(self.reference_asset_ids):
+            raise ValueError("Choose distinct reference videos")
         if self.exact_cut_count is not None:
             limit=29 if self.director_mode=="standard" else 79
             if self.exact_cut_count>limit:
