@@ -167,6 +167,7 @@ class CreateAIEditPlanRequest(BaseModel):
     smart_reframe: bool = True
     music_asset_id: str | None = Field(default=None, max_length=120)
     music_beat_sync: bool = False
+    music_retime_visuals: bool = False
     music_source_start_sec: float = Field(default=0.0, ge=0.0, le=7200.0)
     music_volume: float = Field(default=0.12, ge=0.0, le=1.0)
     music_fade_sec: float = Field(default=0.75, ge=0.05, le=5.0)
@@ -184,6 +185,11 @@ class CreateAIEditPlanRequest(BaseModel):
             raise ValueError("Reference fades cannot obscure preserve-all or action-only footage")
         if self.audio_cleanup=="isolate_voice" and self.output_languages.original_audio=="mute":
             raise ValueError("Voice isolation requires audible original audio")
+        if self.music_retime_visuals and (not self.music_beat_sync or self.reel_count!=1 or self.preserve_all_source
+            or self.required_visual_action or self.reference_transitions or self.include_captions
+            or self.output_languages.voiceover_language or self.output_languages.overlay_request
+            or self.output_languages.original_audio!="mute"):
+            raise ValueError("Beat-cut retiming requires one muted visual montage, no captions, narration, title, preserve-all or action-only requirement")
         if self.music_beat_sync and not self.music_asset_id:
             raise ValueError("Beat alignment requires a selected music file")
         if self.required_visual_action is not None:
