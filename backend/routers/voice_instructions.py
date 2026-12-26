@@ -11,6 +11,7 @@ from core.config import settings
 from core.deps import get_current_user
 from db.mongo import get_db
 from services.ai_meter import project_ai_scope
+from services.ai_consent import require_ai_consent
 from services.rate_limit import enforce_rate_limit
 from services.transcription import OpenAITranscriptionProvider, TranscriptionError
 from services.audio_extract import is_digital_silence
@@ -42,6 +43,7 @@ async def transcribe_instruction(request: Request, project_id: str | None = None
                                  user: dict = Depends(get_current_user)):
     if not settings.AI_FEATURES_ENABLED or not settings.OPENAI_API_KEY:
         raise HTTPException(503, detail="Voice instructions are unavailable. You can still type.")
+    await require_ai_consent(user["id"])
     if project_id and not await get_db().projects.find_one(
             {"id":project_id,"user_id":user["id"]},{"_id":1}):
         raise HTTPException(404, detail="Project not found")
