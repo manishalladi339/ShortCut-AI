@@ -37,6 +37,9 @@ def sample_times(duration):
         return []
     # Include a final observation just before EOF; no sample beyond the media.
     last=max(0.,duration-.05)
+    if last/STEP_SEC>MAX_ACTION_FRAMES:
+        # Reject oversized strict requests before allocating a large list.
+        raise unavailable("Action-only selection currently checks at most 60 dense frame observations.")
     return sorted(set([round(i*STEP_SEC,3) for i in range(math.floor(last/STEP_SEC)+1)]
                       +[round(last,3)]))
 
