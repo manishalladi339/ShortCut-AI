@@ -146,6 +146,11 @@ async def process_one() -> bool:
             await _progress(job, 75)
 
             metadata = {**probe(output), "watermarked_preview": is_preview}
+            color_management=result.get("color_policy") or {}
+            if color_management:
+                metadata["color_policy"]=color_management
+                if metadata.get("color_transfer")!=color_management.get("output_transfer"):
+                    raise RuntimeError("render QC failed: output transfer does not match the selected color policy")
             audio_mastering = result.get("audio_mastering") or {}
             if audio_mastering:
                 metadata = {
@@ -177,7 +182,8 @@ async def process_one() -> bool:
 
             await _progress(job, 82)
             qa_started = perf_counter()
-            qa_report = await asyncio.to_thread(analyze_export, output, plan, audio_mastering=audio_mastering)
+            qa_report = await asyncio.to_thread(analyze_export, output, plan, audio_mastering=audio_mastering,
+                                                color_management=color_management)
             result.setdefault("performance", {})["qa_seconds"] = round(perf_counter()-qa_started,3)
             if not is_preview and qa_report.get("status") == "failed":
                 raise RuntimeError("Final export failed quality checks; review and repair the draft before exporting.")
