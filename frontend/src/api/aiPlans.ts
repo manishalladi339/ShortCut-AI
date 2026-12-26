@@ -95,6 +95,7 @@ export interface OutputLanguagePreferences {
 
 export interface CreateAIEditPlanPayload {
   reference_asset_id?: string;
+  reference_asset_ids?: string[];
   reference_color_grading?: boolean;
   audio_cleanup?: "off" | "light" | "strong";
   story_strategy?: "auto" | "speech" | "process";
