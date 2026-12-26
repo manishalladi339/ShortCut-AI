@@ -4,6 +4,9 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from datetime import timedelta
+import hashlib
+import hmac
+from urllib.parse import quote, urlencode
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
@@ -61,6 +64,34 @@ class StorageBackend(ABC):
         return f"users/{user_id}/uploads/{kind}/{asset_id}.{safe_ext}"
 
 
+def _local_signature(method: str, key: str, expires: int) -> str:
+    # Separate namespace from authentication tokens. The signature covers
+    # the exact decoded storage key, intended operation and expiry.
+    message = f"shortcut-local-storage-v1\n{method}\n{expires}\n{key}"
+    return hmac.new(settings.JWT_SECRET.encode(), message.encode(), hashlib.sha256).hexdigest()
+
+
+def valid_local_signature(method: str, key: str, expires: str | None, signature: str | None) -> bool:
+    if method not in {"GET", "PUT"} or not expires or not signature:
+        return False
+    if not expires.isascii() or not expires.isdecimal() or len(expires) > 12:
+        return False
+    if len(signature) != 64 or any(c not in "0123456789abcdef" for c in signature):
+        return False
+    timestamp = int(expires)
+    if timestamp <= int(utc_now().timestamp()):
+        return False
+    return hmac.compare_digest(signature, _local_signature(method, key, timestamp))
+
+
+def _signed_local_url(method: str, key: str, ttl_seconds: int) -> tuple[str, str]:
+    expires_at = utc_now() + timedelta(seconds=ttl_seconds)
+    expires = int(expires_at.timestamp())
+    query = urlencode({"expires": expires, "signature": _local_signature(method, key, expires)})
+    return (f"{settings.APP_PUBLIC_URL.rstrip('/')}/api/v1/_local-storage/{quote(key, safe='/')}?{query}",
+            expires_at.isoformat())
+
+
 class LocalStorage(StorageBackend):
     def __init__(self) -> None:
         self.bucket = "shortcut-local"
@@ -81,14 +112,12 @@ class LocalStorage(StorageBackend):
 
     def presign_upload(self, key: str, ttl_seconds: int = 3600) -> tuple[str, dict, str]:
         self.local_path(key).parent.mkdir(parents=True, exist_ok=True)
-        return (
-            f"{settings.APP_PUBLIC_URL}/api/v1/_local-storage/{key}",
-            {"Content-Type": "application/octet-stream"},
-            (utc_now() + timedelta(seconds=ttl_seconds)).isoformat(),
-        )
+        url, expires_at = _signed_local_url("PUT", key, ttl_seconds)
+        return url, {"Content-Type": "application/octet-stream"}, expires_at
 
     def presign_download(self, key: str, ttl_seconds: int = 3600) -> str:
-        return f"{settings.APP_PUBLIC_URL}/api/v1/_local-storage/{key}"
+        self.local_path(key)
+        return _signed_local_url("GET", key, ttl_seconds)[0]
 
     def exists(self, key: str) -> bool:
         return self.local_path(key).is_file()

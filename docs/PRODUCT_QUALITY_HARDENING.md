@@ -157,3 +157,14 @@ only through explicit user decisions, and never fabricate missing speech.
   issued before the fix and earlier artifacts without QA are not recertified.
 - Upload staging writers use separate temporary object keys; active assembly
   lease comparisons are made by MongoDB (avoids naive/aware datetime mismatch).
+
+## Fourteenth implementation batch
+- Local/staging object URLs now require an HMAC signature bound to the
+  exact method, storage key and expiry. An upload URL cannot read media,
+  a download URL cannot write media, and unsigned or expired URLs fail.
+- Local PUT requires a pending non-resumable asset, bounds bytes to the
+  declared size, and rechecks pending status before replacing the object.
+  Signed URLs are bearer capabilities, not DRM. Old unsigned URLs must be
+  refreshed through the authorized asset/export APIs. S3 is unchanged.
+- Concurrent confirmation/PUT races and production access policies need
+  additional infrastructure testing. No claims of absolute capture security.

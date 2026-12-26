@@ -27,7 +27,7 @@ from models.common import AssetKind, UploadStatus
 from models.job import JobType
 from services import job_service
 from services.rate_limit import enforce_rate_limit
-from services.storage import LocalStorage, get_storage
+from services.storage import LocalStorage, get_storage, valid_local_signature
 from services.usage_limits import enforce_confirmed_upload_size, enforce_upload_limits
 from services.resumable_upload import PART_BYTES, part_count, part_size, part_key, part_prefix, assemble
 
@@ -414,14 +414,31 @@ def _local_storage() -> LocalStorage:
     return storage
 
 
+def _require_local_signature(method: str, storage_key: str, request: Request) -> None:
+    if not valid_local_signature(method, storage_key, request.query_params.get("expires"),
+                                 request.query_params.get("signature")):
+        raise HTTPException(403, detail="Invalid or expired media URL.")
+
+
 @local_storage_router.put("/{storage_key:path}")
 async def local_put(storage_key: str, request: Request) -> dict:
-    # Long original videos can approach MAX_UPLOAD_BYTES. Do not buffer the
-    # complete HTTP body in the API process or expose a partially written object.
+    _require_local_signature("PUT", storage_key, request)
     storage = _local_storage()
+    # Even a valid outstanding upload ticket cannot overwrite confirmed media.
+    doc = await get_db().assets.find_one({"storage_key": storage_key, "upload_status": "pending",
+                                          "resumable": {"$exists": False}}, {"size_bytes": 1})
+    if not doc:
+        raise HTTPException(409, detail="Upload is no longer pending.")
+    async def still_pending():
+        return bool(await get_db().assets.find_one({"_id": doc["_id"], "upload_status": "pending"}, {"_id": 1}))
+    return await _stream_local_upload(storage, storage_key, request,
+                                      min(settings.MAX_UPLOAD_BYTES, doc["size_bytes"]), still_pending)
+
+
+async def _stream_local_upload(storage, storage_key: str, request, limit: int, still_pending=None) -> dict:
+    # Do not buffer the complete body or expose a partially written object.
     path = storage.local_path(storage_key)
     path.parent.mkdir(parents=True, exist_ok=True)
-    limit = settings.MAX_UPLOAD_BYTES
     written = 0
     temporary_path = None
     try:
@@ -441,6 +458,8 @@ async def local_put(storage_key: str, request: Request) -> dict:
                 status_code=400,
                 detail={"error": {"code": "upload.empty", "message": "Empty body"}},
             )
+        if still_pending is not None and not await still_pending():
+            raise HTTPException(409, detail="Upload is no longer pending.")
         await run_in_threadpool(temporary_path.replace, path)
         return {"ok": True, "bytes": written}
     finally:
@@ -449,11 +468,12 @@ async def local_put(storage_key: str, request: Request) -> dict:
 
 
 @local_storage_router.get("/{storage_key:path}")
-async def local_get(storage_key: str) -> Response:
+async def local_get(storage_key: str, request: Request) -> Response:
+    _require_local_signature("GET", storage_key, request)
     path: Path = _local_storage().local_path(storage_key)
     if not path.is_file():
         raise HTTPException(
             status_code=404,
             detail={"error": {"code": "asset.not_found", "message": "Object not found"}},
         )
-    return FileResponse(path)
+    return FileResponse(path, headers={"Cache-Control": "private, no-store"})

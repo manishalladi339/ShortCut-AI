@@ -142,7 +142,16 @@ def test_local_stream_upload_and_empty_retry_preserve_object(
     assert put.json()["bytes"] == 9
     empty = requests.put(url, data=b"", headers=ticket["upload_headers"], timeout=20)
     assert empty.status_code == 400, empty.text
-    assert requests.get(url, timeout=20).content == b"abcdefghi"
+    # The PUT capability is not a GET capability. Confirm then obtain an
+    # owner-authorized download URL from the normal asset API.
+    assert requests.get(url, timeout=20).status_code == 403
+    confirmed=session.post(f"{api_url}/assets/{ticket['asset_id']}/confirm",
+                           headers=fresh_user["auth_headers"],json={})
+    assert confirmed.status_code==200,confirmed.text
+    download=confirmed.json()["download_url"]
+    assert requests.get(download,timeout=20).content==b"abcdefghi"
+    assert requests.put(url,data=b"abcdefghi",headers=ticket["upload_headers"],timeout=20).status_code==409
+    assert requests.get(download.split("?")[0],timeout=20).status_code==403
 
 
 def test_local_stream_limit_and_disconnect_leave_existing_object(tmp_path, monkeypatch):
@@ -169,10 +178,10 @@ def test_local_stream_limit_and_disconnect_leave_existing_object(tmp_path, monke
             raise RuntimeError("connection lost")
 
     with pytest.raises(HTTPException) as error:
-        asyncio.run(assets.local_put("test.mp4", TooLarge()))
+        asyncio.run(assets._stream_local_upload(storage, "test.mp4", TooLarge(), 5))
     assert error.value.status_code == 413
     with pytest.raises(RuntimeError, match="connection lost"):
-        asyncio.run(assets.local_put("test.mp4", Interrupted()))
+        asyncio.run(assets._stream_local_upload(storage, "test.mp4", Interrupted(), 5))
     assert storage.local_path("test.mp4").read_bytes() == b"old"
     assert list(tmp_path.iterdir()) == [storage.local_path("test.mp4")]
 
@@ -230,3 +239,22 @@ def test_resumable_upload_recovers_completed_parts_and_checks_full_file(api_url,
     assert result.json()["size_bytes"]==len(data)
     assert session.get(parts).status_code==401
     assert session.delete(base,headers=headers).status_code==200
+
+
+def test_local_storage_capability_is_method_key_and_expiry_bound(monkeypatch):
+    from datetime import datetime, timezone, timedelta
+    from urllib.parse import urlsplit, parse_qs
+    from services import storage
+    now=datetime(2026,1,1,tzinfo=timezone.utc)
+    monkeypatch.setattr(storage,"utc_now",lambda:now)
+    url,_=storage._signed_local_url("GET","users/a/exports/video.mp4",60)
+    query=parse_qs(urlsplit(url).query)
+    expires,signature=query["expires"][0],query["signature"][0]
+    check=storage.valid_local_signature
+    assert check("GET","users/a/exports/video.mp4",expires,signature)
+    assert not check("PUT","users/a/exports/video.mp4",expires,signature)
+    assert not check("GET","users/b/exports/video.mp4",expires,signature)
+    assert not check("GET","users/a/exports/video.mp4",str(int(expires)+600),signature)
+    assert not check("GET","users/a/exports/video.mp4",expires,"")
+    monkeypatch.setattr(storage,"utc_now",lambda:now+timedelta(seconds=60))
+    assert not check("GET","users/a/exports/video.mp4",expires,signature)
