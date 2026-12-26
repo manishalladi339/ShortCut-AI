@@ -6,6 +6,8 @@ import math
 from pathlib import Path
 
 from core.config import settings
+from services.media_probe import probe
+from services.video_color import sdr_analysis_filter
 
 
 class FrameSamplingError(RuntimeError):
@@ -110,6 +112,8 @@ def extract_frames(
 ) -> list[dict]:
     destination_dir.mkdir(parents=True, exist_ok=True)
     observations: list[dict] = []
+    normalization=sdr_analysis_filter(probe(source))
+    prefix=normalization+"," if normalization else ""
     for index, timestamp in enumerate(
         representative_times(
             scenes,
@@ -129,7 +133,7 @@ def extract_frames(
                 "-frames:v",
                 "1",
                 "-vf",
-                "scale='min(960,iw)':-2",
+                prefix+"scale='min(960,iw)':-2",
                 "-q:v",
                 "3",
                 str(output),
