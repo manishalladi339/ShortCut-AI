@@ -7,6 +7,9 @@ install a vetted Demucs runtime and provide a trusted read-only model repository
 from __future__ import annotations
 
 import math
+import hashlib
+import re
+from functools import lru_cache
 import shutil
 import subprocess
 import wave
@@ -24,11 +27,39 @@ class VoiceIsolationError(RuntimeError):
     pass
 
 
+MODEL_FILENAME="955717e8-8726e21a.th"
+
+
+@lru_cache(maxsize=4)
+def _checked_digest(path,size,mtime_ns,inode):
+    with open(path,"rb") as handle:
+        return hashlib.file_digest(handle,"sha256").hexdigest()
+
+
 def available():
+    # Only a specifically provisioned, operator-verified official checkpoint.
+    # Never treat an arbitrary uploaded .th file as a usable model.
+    if not settings.VOICE_ISOLATION_ENABLED or not settings.VOICE_ISOLATION_MODEL_REPO or not shutil.which("demucs"):
+        return False
+    expected=settings.VOICE_ISOLATION_MODEL_SHA256.strip().lower()
+    if not re.fullmatch(r"[a-f0-9]{64}",expected):
+        return False
     repo=Path(settings.VOICE_ISOLATION_MODEL_REPO)
-    return bool(settings.VOICE_ISOLATION_ENABLED and settings.VOICE_ISOLATION_MODEL_REPO
-                and repo.is_dir() and any(repo.glob("*.th"))
-                and shutil.which("demucs"))
+    weights=repo/MODEL_FILENAME
+    config=repo/"htdemucs.yaml"
+    try:
+        if weights.is_symlink() or config.is_symlink() or not weights.is_file() or not config.is_file():
+            return False
+        if config.stat().st_size>128 or config.read_text(encoding="utf-8").strip()!="models: ['955717e8']":
+            return False
+        if list(repo.glob("*.th"))!=[weights]:
+            return False
+        info=weights.stat()
+        if not 0<info.st_size<=512*1024*1024:
+            return False
+        return _checked_digest(str(weights),info.st_size,info.st_mtime_ns,info.st_ino)==expected
+    except (OSError,UnicodeError):
+        return False
 
 
 def validate_budget(durations):
