@@ -79,7 +79,11 @@ def probe(path: Path) -> dict[str, Any]:
             break
     if dolby is None and str((video or {}).get("codec_tag_string") or "").lower() in {"dvhe","dvh1","dvav","dva1"}:
         dolby={}
+    rotation = next((_float(side.get("rotation")) for side in (video or {}).get("side_data_list") or [] if isinstance(side, dict) and "rotation" in side), None)
+    if rotation is None:
+        rotation = _float(((video or {}).get("tags") or {}).get("rotate"))
     return {
+        "rotation_degrees": rotation,
         "duration_sec": duration,
         **({"dolby_vision":dolby} if dolby is not None else {}),
         "width": (video or {}).get("width"),
