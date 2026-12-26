@@ -644,6 +644,12 @@ def analyze_export(
         if color_management.get("unknown_color_tags_count"):
             color_issues.append(_issue("color.source_tags_unknown","warning","timeline",
                 "Some source color tags are missing or unspecified; exact color fidelity cannot be verified."))
+        samples=color_management.get("sample_fidelity") or {}
+        if samples.get("status")=="warning":
+            color_issues.append(_issue("color.sample_shift","warning","timeline",
+                "Decoded samples indicate a possible unintended brightness or colour shift.",
+                evidence={"sample_count":samples.get("sample_count"),"samples":samples.get("samples",[])},
+                suggested_action="Compare the original and rendered preview before approving."))
         issues.extend(color_issues)
         checks.append({"id":"color_management","status":"warning" if color_issues else "passed",
             "summary":"Output color policy recorded; perceptual fidelity requires review.",
