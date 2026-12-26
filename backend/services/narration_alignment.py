@@ -145,7 +145,7 @@ def group_words(words, granularity="phrase"):
     return groups
 
 
-def timed_cues(words, clip, tps, granularity="phrase"):
+def timed_cues(words, clip, tps, granularity="phrase", *, include_word_spans=False):
     if not math.isfinite(tps) or tps <= 0:
         raise ValueError("Invalid timebase")
     rate = float(clip["playback_rate"])
@@ -167,6 +167,15 @@ def timed_cues(words, clip, tps, granularity="phrase"):
             continue
         result.append({"start": mapped_start, "duration": mapped_end-mapped_start,
                        "text": " ".join(w["word"] for w in group)})
+        if include_word_spans:
+            spans=[]
+            for word in group:
+                wa=max(mapped_start,clip_start+round((round(word["start"]*tps)-source_start)/rate))
+                wb=min(mapped_end,clip_start+round((round(word["end"]*tps)-source_start)/rate))
+                if wb>wa:
+                    spans.append({"start":wa,"end":wb,"text":word["word"]})
+            if len(spans)==len(group):
+                result[-1]["measured_word_spans"]=spans
         previous = mapped_end
     if not result:
         raise ValueError("No caption timing overlaps the rendered narration")
@@ -177,7 +186,7 @@ async def prepare_narration_captions(plan, sequence, prefs, asset, clip, tps):
     script = plan["output_copy"]["narration"]
     words = await aligned_words(asset, script, prefs.voiceover_language)
     try:
-        cues = timed_cues(words, clip, tps, prefs.caption_granularity)
+        cues = timed_cues(words, clip, tps, prefs.caption_granularity,include_word_spans=True)
     except ValueError as exc:
         raise _error(str(exc)) from exc
     target = prefs.caption_language
@@ -194,10 +203,12 @@ async def prepare_narration_captions(plan, sequence, prefs, asset, clip, tps):
         plan["narration_caption_copy_key"] = copy["key"]
         plan["narration_caption_copy"] = {k:v for k,v in copy.items() if k != "key"}
     for cue, text in zip(cues, texts, strict=True):
+        spans=cue.pop("measured_word_spans",None)
         cue["sequence_id"] = sequence["id"]
         cue["style"] = {"source": "narration_transcript", "narration_asset_id": asset["id"],
                         "timing_quality": "local_asr_word_timestamps", "original_language": prefs.voiceover_language,
                         "caption_granularity": prefs.caption_granularity,
+                        **({"measured_word_spans":spans} if spans else {}),
                         "narration_relative_start": cue["start"] - clip["timeline_start"],
                         "narration_duration": cue["duration"],
                         "narration_source_start": clip["source_start"],
