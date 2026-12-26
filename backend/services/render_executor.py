@@ -32,7 +32,8 @@ from services.audio_cleanup import source_cleanup_filter
 from services.caption_rendering import build_ass_document
 from services.storage import materialize
 from services.media_probe import probe
-from services.video_color import (hdr_to_sdr_filter, SDR_FRAME_TAGS, SDR_ENCODER_TAGS,
+from services.video_color import (hdr_to_sdr_filter, sdr_to_bt709_filter, dolby_base_compatible, color_policy,
+                                  SDR_FRAME_TAGS, SDR_ENCODER_TAGS,
                                   HLG_FRAME_TAGS, HLG_ENCODER_TAGS, PQ_FRAME_TAGS, PQ_ENCODER_TAGS,
                                   native_hdr_transfer)
 
@@ -408,7 +409,10 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                     command.extend(["-i", str(source)])
 
             source_seconds = perf_counter() - source_started
+            if any(not dolby_base_compatible(meta) for meta in source_colors.values()):
+                raise RenderExecutionError("This Dolby Vision source has no supported tagged base layer. Convert it to standard HLG, HDR10 or SDR before editing; no incorrect color conversion was applied.")
             hdr_transfer = native_hdr_transfer(ordered_visuals, source_colors)
+            render_color_policy=color_policy(source_colors,hdr_transfer)
             native_hdr = hdr_transfer is not None
             frame_tags = (HLG_FRAME_TAGS if hdr_transfer == "arib-std-b67" else
                           PQ_FRAME_TAGS if native_hdr else SDR_FRAME_TAGS)
@@ -462,7 +466,7 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                 from services.reference_style import COLOR_FILTERS
                 grade = COLOR_FILTERS.get(str(clip.metadata.get("reference_color_grade", "natural")))
                 source_color = source_colors.get(clip.source_storage_key, {})
-                hdr_filter = "" if native_hdr else hdr_to_sdr_filter(source_color)
+                hdr_filter = "" if native_hdr else (hdr_to_sdr_filter(source_color) or sdr_to_bt709_filter(source_color))
                 # Keep already compatible video in YUV. An unnecessary RGB
                 # round trip can change luma/chroma, especially across FFmpeg
                 # builds. Use RGBA only when the input/effect needs it.
@@ -756,6 +760,7 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
         "caption_count": len(plan.captions),
         "audio_cleanup_source_count": cleanup_count,
         "audio_mastering": audio_mastering,
+        "color_policy":render_color_policy,
         "performance": {"unique_source_count": len(source_paths),
                         "input_count": len(plan.clips),
                         "source_prepare_seconds": round(source_seconds,3),
