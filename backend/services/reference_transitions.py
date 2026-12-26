@@ -79,8 +79,13 @@ def analyze_reference_boundaries(asset):
         with materialize(asset["storage_key"],suffix=Path(asset["storage_key"]).suffix) as source:
             opening=decode_boundary(source,0,SCAN_SEC)
             closing=decode_boundary(source,duration-SCAN_SEC,SCAN_SEC)
+            try:
+                complete=decode_boundary(source,0,duration)
+                dips=measure_internal_dips(complete,duration)
+            except (OSError,RuntimeError,ValueError,subprocess.SubprocessError):
+                dips=[]
         return {"opening_fade_sec":measure_fade(opening),
-                "closing_fade_sec":measure_fade(closing[::-1])}
+                "closing_fade_sec":measure_fade(closing[::-1]),"internal_dips":dips}
     except (OSError,RuntimeError,ValueError,subprocess.SubprocessError):
         return {}
 
@@ -98,6 +103,18 @@ async def load_reference_boundaries(user_id, asset_ids):
         values=[p.get(name) for p in profiles]
         if values and all(v is not None for v in values) and max(values)-min(values)<=.25:
             result[name]=round(sum(values)/len(values),3)
+    # Multiple references must agree on the relative locations and durations.
+    groups=[p.get("internal_dips") or [] for p in profiles]
+    if groups and groups[0] and all(len(g)==len(groups[0]) for g in groups):
+        combined=[]
+        for rows in zip(*groups):
+            if (max(r["position"] for r in rows)-min(r["position"] for r in rows)<=.08
+                and max(r["out_sec"] for r in rows)-min(r["out_sec"] for r in rows)<=.25
+                and max(r["in_sec"] for r in rows)-min(r["in_sec"] for r in rows)<=.25):
+                combined.append({k:round(sum(r[k] for r in rows)/len(rows),3)
+                                 for k in ("position","out_sec","in_sec")})
+        if combined:
+            result["internal_dips"]=combined
     return result
 
 
@@ -122,3 +139,80 @@ def apply_boundary_fades(operations,profile,ticks_per_second):
             clip["transition_"+side]={"kind":"fade","duration":ticks}
             clip.setdefault("metadata",{})["reference_visual_only_fade_"+side]=True
             clip["metadata"]["reference_fade_"+side+"_sec"]=round(ticks/ticks_per_second,3)
+
+    apply_internal_dips(clips,overlays,profile.get("internal_dips") or [],ticks_per_second)
+
+
+def measure_internal_dips(frames,duration,fps=FPS):
+    """Find up to two measured fade-to-black / fade-from-black cut patterns.
+
+    A black frame alone or hard cut to black does not qualify. Both sides
+    must independently match the existing texture/ramp test.
+    """
+    if not 4<=duration<=90 or fps<=0 or len(frames)<4*fps or len(frames)>math.ceil(90*fps)+1:
+        return []
+    frames=np.asarray(frames,dtype=np.float64)
+    means=frames.reshape(len(frames),-1).mean(axis=1)
+    dark=np.where(means<=18)[0]
+    runs=[]
+    for i in dark:
+        if runs and i==runs[-1][-1]+1:
+            runs[-1].append(int(i))
+        else:
+            runs.append([int(i)])
+    result=[]
+    window=round(2*fps)
+    for run in runs:
+        a,b=run[0],run[-1]
+        if a<window-1 or b+window>len(frames) or len(run)>max(1,round(.35*fps)):
+            continue
+        before=measure_fade(frames[a-window+1:a+1][::-1],fps)
+        after=measure_fade(frames[b:b+window],fps)
+        if before is None or after is None:
+            continue
+        center=(a+b)/(2*fps)
+        if result and center-result[-1]["position"]*duration<3:
+            continue
+        result.append({"position":round(center/duration,4),"out_sec":before,"in_sec":after})
+        if len(result)==2:
+            break
+    return result
+
+
+def apply_internal_dips(clips,overlays,dips,tps):
+    """Adapt measured fade pairs to safe existing contiguous cut boundaries."""
+    if len(clips)<2:
+        return
+    total=clips[-1]["timeline_start"]+clips[-1]["duration"]
+    used=set()
+    for dip in dips[:2]:
+        position=float(dip["position"])
+        if not .05<=position<=.95:
+            continue
+        target=position*total
+        candidates=[]
+        for i,(left,right) in enumerate(zip(clips,clips[1:])):
+            cut=right["timeline_start"]
+            if i in used or left["timeline_start"]+left["duration"]!=cut or left.get("transition_out") or right.get("transition_in"):
+                continue
+            if abs(cut-target)>min(.1*total,1.5*tps):
+                continue
+            before,_=bounded_fade_ticks(clip_duration_ticks=left["duration"],ticks_per_second=tps,
+                     requested_fade_sec=min(1.5,float(dip["out_sec"])),clip_fraction_cap=.15)
+            after,_=bounded_fade_ticks(clip_duration_ticks=right["duration"],ticks_per_second=tps,
+                     requested_fade_sec=min(1.5,float(dip["in_sec"])),clip_fraction_cap=.15)
+            if min(before,after)<round(.15*tps):
+                continue
+            if any(o["timeline_start"]<cut+after and o["timeline_start"]+o["duration"]>cut-before for o in overlays):
+                continue
+            candidates.append((abs(cut-target),i,before,after))
+        if not candidates:
+            continue
+        _,i,before,after=min(candidates)
+        used.add(i)
+        for clip,side,ticks in ((clips[i],"out",before),(clips[i+1],"in",after)):
+            clip["transition_"+side]={"kind":"fade","duration":ticks}
+            metadata=clip.setdefault("metadata",{})
+            metadata["reference_visual_only_fade_"+side]=True
+            metadata["reference_fade_"+side+"_sec"]=round(ticks/tps,3)
+            metadata["reference_internal_dip_"+side]=True
