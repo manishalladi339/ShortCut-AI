@@ -873,6 +873,7 @@ async def build_plan(
                             "speaker": cue.get("speaker") or candidate.get("primary_speaker"),
                             **learned_caption_style,
                             "timing_quality": cue["timing_quality"],
+                            **({"measured_word_spans":cue["measured_word_spans"]} if cue.get("measured_word_spans") else {}),
                             "caption_granularity": granularity,
                             "original_language": language,
                         },
