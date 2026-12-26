@@ -15,7 +15,7 @@ from models.ai_plan import AIEditPlanOut, ApplyAIEditPlanRequest, CreateAIEditPl
 from models.project_state import ProjectStateOut
 from services.ai_edit_planner import build_plan
 from services.preserve_source import build_preserved_plan
-from services.reference_style import load_reference_style, apply_reference_style
+from services.reference_style import load_reference_style, load_blended_reference_style, apply_reference_style
 from services.output_languages import prepare_output_languages
 from services.creator_memory import refresh_creator_memory
 from services.apply_ai_plan import apply_plan
@@ -109,7 +109,9 @@ async def create_ai_edit_plan(
             raise HTTPException(409, detail={"error": {
                 "code": "planner.repurpose_requested", "message": "Create separate reels from one long video.",
                 "reel_count": body.reel_count, "repurpose_request": body.model_dump(mode="json")}})
-        reference = await load_reference_style(user["id"], body.reference_asset_id) if body.reference_asset_id else None
+        reference = (await load_blended_reference_style(user["id"], body.reference_asset_ids)
+                     if body.reference_asset_ids else
+                     await load_reference_style(user["id"], body.reference_asset_id) if body.reference_asset_id else None)
         if body.preserve_all_source:
             plan,body=await build_preserved_plan(project=project,user_id=user["id"],state=state,body=body)
         elif reference:
