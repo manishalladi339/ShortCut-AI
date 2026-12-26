@@ -63,3 +63,11 @@ def test_separator_rejects_large_or_misaligned_output(monkeypatch,tmp_path):
     monkeypatch.setattr(isolation,"_run",fake_run)
     with pytest.raises(isolation.VoiceIsolationError,match="timing"):
         isolation.isolate_clip(tmp_path/"source.mp4",0,1,tmp_path/"job")
+
+
+def test_separated_signal_rejects_silent_clipped_and_excessively_amplified_stems():
+    original=np.full(44100,1000,dtype="<i2").tobytes()
+    isolation.validate_stem_signal(original,np.full(44100,900,dtype="<i2").tobytes())
+    for bad in (0,1,32767,12000):
+        with pytest.raises(isolation.VoiceIsolationError):
+            isolation.validate_stem_signal(original,np.full(44100,bad,dtype="<i2").tobytes())
