@@ -19,6 +19,7 @@ import { api } from "@/src/api/client";
 import { colors, spacing, typography } from "@/src/theme";
 import VideoPreview from "@/src/components/VideoPreview";
 import VoiceInstruction from "@/src/components/VoiceInstruction";
+import AIConsent from "@/src/components/AIConsent";
 
 type Picked = { uri: string; name: string; mime: string; size: number; kind: "video" | "image" | "audio" };
 const pause = (ms:number) => new Promise<void>(resolve => setTimeout(resolve,ms));
@@ -68,6 +69,7 @@ export default function CreateVideo() {
   const uploadTickets=useRef(new Map<string,PresignResp>());
   const [uploadProgress,setUploadProgress]=useState<number|null>(null);
   const [voiceBusy,setVoiceBusy]=useState(false);
+  const [aiGranted,setAiGranted]=useState(false);
   const busy=phase!==null||loading||voiceBusy;
   useEffect(()=>{if(!params.id||!user)return; let live=true; const projectId=params.id;
     void Promise.all([assetsApi.list({project_id:projectId,limit:100,include_references:true}),projectStateApi.get(projectId),exportsApi.list(projectId),projectsApi.get(projectId)]).then(([a,s,e,p])=>{if(live){setAssets(a.items);setReferenceIds([]);setState(s);setSelectedSequenceId(s.active_sequence_id);setArtifacts(e);setIdea(p.prompt??"");setResult(findArtifact(e,s,s.active_sequence_id));}}).catch(e=>{if(live)setError(message(e));}).finally(()=>{if(live)setLoading(false);});
@@ -205,6 +207,7 @@ export default function CreateVideo() {
   async function create(mode:"ai"|"basic"|"render", briefOverride?:string){
     const brief=briefOverride??idea;
     if(busy||inFlight.current)return;
+    if(mode==="ai"&&!aiGranted){setError(t("aiPermissionOptional"));return;}
     if(mode==="ai"&&references.length&&!referenceRights){setError(t("referenceRights"));return;}
     inFlight.current=true;
     setError("");setProposal(null);setClarification(null);setAnswer("");setPhase("upload");
@@ -317,7 +320,7 @@ export default function CreateVideo() {
     inFlight.current=true;
     setError("");setClarification(null);setAnswer("");setPhase("plan");setProposal(null);
     try{
-      const next=await constrainedEditsApi.create(id,{instruction:request.trim(),locale:locale??undefined,sequence_id:selectedSequenceId??state?.active_sequence_id});
+      const next=await constrainedEditsApi.create(id,{instruction:request.trim(),locale:aiGranted?locale??undefined:undefined,sequence_id:selectedSequenceId??state?.active_sequence_id});
       setProposal(next);setHistory(old=>[next,...old.filter(p=>p.id!==next.id)]);
     }catch(e){if((e as {code?:string})?.code==="ai.clarification_required")setClarification({kind:"change",question:message(e)});else setError(message(e));}finally{inFlight.current=false;setPhase(null);}
   }
@@ -440,6 +443,7 @@ export default function CreateVideo() {
       <Pressable disabled={busy} onPress={()=>router.back()}><Text style={{color:colors.aiAccent}}>‹ {t("back")}</Text></Pressable>
       <Text style={[typography.h1,{color:colors.textHigh}]}>{url?t(isPreview?"previewReady":"ready"):t("newVideo")}</Text>
       {loading?<ActivityIndicator/>:null}
+      <AIConsent userId={user.id} onStatus={setAiGranted} disabled={busy}/>
       {!hasEdit&&<>
         <Button testID="create-media-picker" label={t("add")} variant="secondary" disabled={busy} onPress={choose}/>
         <Button testID="create-file-picker" label={t("files")} variant="secondary" disabled={busy} onPress={chooseFiles}/>
@@ -485,10 +489,10 @@ export default function CreateVideo() {
         </View>
         <Text style={[typography.bodyMed,{color:colors.textHigh}]}>{t("idea")}</Text>
         <TextInput testID="create-idea" value={idea} onChangeText={setIdea} editable={!busy} multiline maxLength={1800} placeholder={t("placeholder")} placeholderTextColor={colors.textLow} style={{color:colors.textHigh,backgroundColor:colors.surface1,padding:16,borderRadius:14,minHeight:100,fontSize:17,textAlignVertical:"top"}}/>
-        {Platform.OS==="ios"&&<VoiceInstruction projectId={id} disabled={phase!==null||loading} onBusy={setVoiceBusy} onText={text=>setIdea(old=>(old.trim()?old.trim()+" "+text:text).slice(0,1800))}/>}
+        {Platform.OS==="ios"&&<VoiceInstruction projectId={id} disabled={!aiGranted||phase!==null||loading} onBusy={setVoiceBusy} onText={text=>setIdea(old=>(old.trim()?old.trim()+" "+text:text).slice(0,1800))}/>}
         <Text style={{color:colors.textMedium}}>{t("repurposeHint")}</Text>
         {clarification?.kind==="create"&&<View style={{padding:14,borderRadius:12,backgroundColor:colors.surface1,gap:6}}><Text style={{color:colors.textHigh,fontSize:16}}>{clarification.question}</Text><TextInput value={answer} onChangeText={setAnswer} editable={!busy} placeholder={t("answer")} placeholderTextColor={colors.textLow} style={{color:colors.textHigh,padding:12,fontSize:16,borderRadius:8,backgroundColor:colors.bg}}/><Button label={t("reply")} disabled={busy||!answer.trim()} onPress={()=>void answerQuestion()}/></View>}
-        <Button testID="create-ai-button" label={t("automatic")} disabled={busy||Boolean(references.length&&!referenceRights)} onPress={()=>create("ai")}/>
+        <Button testID="create-ai-button" label={t("automatic")} disabled={!aiGranted||busy||Boolean(references.length&&!referenceRights)} onPress={()=>create("ai")}/>
         <Button testID="create-basic-button" label={t("basic")} variant="secondary" disabled={busy} onPress={()=>create("basic")}/>
         <Text style={{color:colors.textMedium}}>{t("basicHelp")}</Text>
       </>}
@@ -552,7 +556,7 @@ export default function CreateVideo() {
         </View>}
         <Text style={[typography.h3,{color:colors.textHigh}]}>{t("change")}</Text>
         <TextInput value={change} onChangeText={setChange} editable={!busy} placeholder={t("change")} placeholderTextColor={colors.textLow} style={{backgroundColor:colors.surface1,color:colors.textHigh,padding:16,borderRadius:12,fontSize:17}}/>
-        {Platform.OS==="ios"&&<VoiceInstruction projectId={id} disabled={phase!==null||loading} onBusy={setVoiceBusy} onText={text=>setChange(old=>(old.trim()?old.trim()+" "+text:text).slice(0,1200))}/>}
+        {Platform.OS==="ios"&&<VoiceInstruction projectId={id} disabled={!aiGranted||phase!==null||loading} onBusy={setVoiceBusy} onText={text=>setChange(old=>(old.trim()?old.trim()+" "+text:text).slice(0,1200))}/>}
         {clarification?.kind==="change"&&<View style={{padding:14,borderRadius:12,backgroundColor:colors.surface1}}><Text style={{color:colors.textHigh,fontSize:16}}>{clarification.question}</Text><TextInput value={answer} onChangeText={setAnswer} editable={!busy} placeholder={t("answer")} placeholderTextColor={colors.textLow} style={{color:colors.textHigh,padding:12,fontSize:16,borderRadius:8,backgroundColor:colors.bg}}/><Button label={t("reply")} disabled={busy||!answer.trim()} onPress={()=>void answerQuestion()}/></View>}
         <Button label={t("proposal")} variant="secondary" disabled={busy||!change.trim()} onPress={()=>void prepareChange()}/>
         {proposal&&<View style={{gap:10,padding:14,backgroundColor:colors.surface1,borderRadius:12}}>{proposal.localized_interpretation&&<Text style={{color:colors.textHigh,fontSize:16}}>{proposal.localized_interpretation}</Text>}<Text style={{color:colors.textMedium}}>{proposal.summary}</Text>{proposal.operations.map(op=><Text key={op.id} style={{color:colors.textMedium,fontSize:13}}>{op.reason}</Text>)}<Button label={t("apply")} disabled={busy||!proposal.operations.length} onPress={applyChange}/></View>}
