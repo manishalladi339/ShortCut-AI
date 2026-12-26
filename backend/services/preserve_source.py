@@ -71,7 +71,8 @@ def compose_preserved_sources(*,assets,records,state,body):
                     "payload":{"sequence_id":seq["id"],"start":cue["start"],"duration":cue["duration"],
                     "text":cue["text"],"style":{"source":"transcript","original_text":cue["text"],
                     "original_language":source_language_code(record.get("language")),
-                    "caption_granularity":granularity,"timing_quality":cue["timing_quality"],"preset":"social"}}})
+                    "caption_granularity":granularity,"timing_quality":cue["timing_quality"],"preset":"social",
+                    **({"measured_word_spans":cue["measured_word_spans"]} if cue.get("measured_word_spans") else {})}}}})
         cursor+=ticks
     actual=cursor/tps
     limit=300 if body.director_mode=="standard" else 900
