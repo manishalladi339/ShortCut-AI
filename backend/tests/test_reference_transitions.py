@@ -110,3 +110,36 @@ def test_internal_dip_pair_is_bounded_visual_only_and_independently_verified():
     original=copy.deepcopy(blocked)
     apply_boundary_fades(blocked,profile,1000)
     assert blocked==original
+
+
+def test_reference_transition_cache_reuses_only_owned_compatible_media(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from services import reference_transitions as transitions
+    asset={"id":"r","user_id":"u","purpose":"reference","processing_status":"ready",
+           "storage_key":"owned.mp4","size_bytes":100,"duration_sec":10}
+    calls=[]
+    class Assets:
+        async def find_one(self,selector,projection):
+            return asset if all(asset.get(k)==v for k,v in selector.items()) else None
+        async def update_one(self,selector,update):
+            assert all(asset.get(k)==v for k,v in selector.items())
+            asset.update(update["$set"])
+            return SimpleNamespace(matched_count=1)
+    def analyze(row):
+        calls.append(row["storage_key"])
+        return {"opening_fade_sec":.6,"closing_fade_sec":None,"internal_dips":[]}
+    monkeypatch.setattr(transitions,"get_db",lambda:SimpleNamespace(assets=Assets()))
+    monkeypatch.setattr(transitions,"analyze_reference_boundaries",analyze)
+    assert asyncio.run(transitions.load_reference_boundaries("u",["r","missing"]))=={}
+    assert not calls
+    assert asyncio.run(transitions.load_reference_boundaries("u",["r"]))=={"opening_fade_sec":.6}
+    assert asyncio.run(transitions.load_reference_boundaries("u",["r"]))=={"opening_fade_sec":.6}
+    assert len(calls)==1
+    assert asyncio.run(transitions.load_reference_boundaries("other",["r"]))=={}
+    asset["storage_key"]="updated.mp4"
+    assert asyncio.run(transitions.load_reference_boundaries("u",["r"]))=={"opening_fade_sec":.6}
+    assert len(calls)==2
+    asset["media_metadata"]={"dolby_vision":{"dv_profile":5}}
+    assert asyncio.run(transitions.load_reference_boundaries("u",["r"]))=={}
+    assert len(calls)==2
