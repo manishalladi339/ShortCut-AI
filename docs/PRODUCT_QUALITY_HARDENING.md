@@ -329,3 +329,15 @@ only through explicit user decisions, and never fabricate missing speech.
 
 ## Thirty-sixth implementation batch
 - Explicit automatic caption-repair action runs at most two server-validated repair/preview cycles. Only caption repair proposals are allowed; exact sequence and current version are checked, and the loop stops if the number of fixable findings does not improve. Never auto-approves a clean export. Measured timing, generated titles and disclosure captions remain protected from guessed retiming. This does not guarantee all caption issues can be repaired; native loop behaviour and real-output QA require validation.
+
+
+## Thirty-seventh implementation batch
+- Batch reels can now generate independent titles and opt-in narration using the standard grounded output-language and measured narration-alignment paths. Narration captions are timed from actual generated audio, not distributed across arbitrary intervals. Original audio preservation/duck/mute and disclosure use the same policy as single edits.
+- An authorized selected audio asset can be applied to each reel with bounded source range, fades and speech-responsive ducking. Recheck ownership, processing status and source bounds before the atomic batch state write. Short tracks reject before per-reel generation; no automatic music search or licensing promise.
+- Six-language conversational creator includes audio file selection; explicit no-music instruction clears the selected asset. No new paid calls made during regression tests. Voiceover remains opt-in; provider, alignment, real audio quality, native-device validation and retry cost measurements are still required.
+- Intermediate checkpoint 03bd80f: 525 backend tests and three browser tests passed; frontend and release checks also green. Later combined changes require separate verification.
+
+## Thirty-eighth implementation batch
+- Select one to three ready, distinct reference videos in the conversational creator. Explicit permission covers the pending uploads; legacy single-reference API remains supported. Verify ownership of every selected reference before analysis.
+- Blend median shot pace with equal weight per reference and shared generic aesthetic enums. Conflicting categorical descriptors fall back to neutral/unknown; explicit color opt-in still required. No copying of reference content or exact effect reconstruction. Tests cover schema limits, conflict handling, order independence and ownership preflight.
+- Full regression and physical device checks remain necessary; no claim of exact cinematic style matching or live-model quality.
