@@ -145,7 +145,8 @@ async def create_ai_edit_plan(
     plan["evaluation"] = evaluate_plan(plan)
     sequence = next(s for s in state["sequences"] if s["id"] == state["active_sequence_id"])
     compliance = inspect_requirements(operations=plan["operations"], body=body,
-        ticks_per_second=sequence["timebase"]["numerator"]/sequence["timebase"]["denominator"])
+        ticks_per_second=sequence["timebase"]["numerator"]/sequence["timebase"]["denominator"],
+        expected_full_sources=plan.pop("_expected_full_sources",None))
     plan["evaluation"]["instruction_compliance"] = compliance
     if compliance["status"] == "failed":
         raise HTTPException(422, detail={"error": {"code": "planner.instruction_compliance",
