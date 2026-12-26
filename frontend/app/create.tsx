@@ -68,7 +68,7 @@ export default function CreateVideo() {
   const [voiceBusy,setVoiceBusy]=useState(false);
   const busy=phase!==null||loading||voiceBusy;
   useEffect(()=>{if(!params.id||!user)return; let live=true; const projectId=params.id;
-    void Promise.all([assetsApi.list({project_id:projectId,limit:100,include_references:true}),projectStateApi.get(projectId),exportsApi.list(projectId),projectsApi.get(projectId)]).then(([a,s,e,p])=>{if(live){setAssets(a.items);setReferenceIds(a.items.filter(x=>x.purpose==="reference"&&x.upload_status==="uploaded"&&x.processing_status==="ready").slice(0,1).map(x=>x.id));setState(s);setSelectedSequenceId(s.active_sequence_id);setArtifacts(e);setIdea(p.prompt??"");setResult(findArtifact(e,s,s.active_sequence_id));}}).catch(e=>{if(live)setError(message(e));}).finally(()=>{if(live)setLoading(false);});
+    void Promise.all([assetsApi.list({project_id:projectId,limit:100,include_references:true}),projectStateApi.get(projectId),exportsApi.list(projectId),projectsApi.get(projectId)]).then(([a,s,e,p])=>{if(live){setAssets(a.items);setReferenceIds([]);setState(s);setSelectedSequenceId(s.active_sequence_id);setArtifacts(e);setIdea(p.prompt??"");setResult(findArtifact(e,s,s.active_sequence_id));}}).catch(e=>{if(live)setError(message(e));}).finally(()=>{if(live)setLoading(false);});
     return()=>{live=false;};
   },[params.id,user]);
   useEffect(()=>{if(!user)return;let live=true;
