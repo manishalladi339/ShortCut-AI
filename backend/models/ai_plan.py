@@ -146,6 +146,7 @@ class CreateAIEditPlanRequest(BaseModel):
     exact_duration: bool = False
     duration_explicit: bool = False
     preserve_all_source: bool = False
+    required_visual_action: str | None = Field(default=None, min_length=2, max_length=200)
     exact_cut_count: int | None = Field(default=None, ge=0, le=79)
     max_clips: int = Field(default=8, ge=1, le=80)
     min_source_assets: int = Field(default=3, ge=1, le=12)
@@ -175,6 +176,11 @@ class CreateAIEditPlanRequest(BaseModel):
 
     @model_validator(mode="after")
     def director_mode_limits(self) -> "CreateAIEditPlanRequest":
+        if self.required_visual_action is not None:
+            if len(self.required_visual_action.strip())<2:
+                raise ValueError("Specify the visible action to retain")
+            if self.preserve_all_source or self.include_speakers or self.exclude_speakers or self.reel_count>1:
+                raise ValueError("Action-only selection requires one edit without preserve-all or speaker-filter constraints")
         if self.reference_asset_id and self.reference_asset_ids:
             raise ValueError("Choose either one legacy reference or a list of references")
         if any(not value.strip() or len(value)>120 for value in self.reference_asset_ids):
