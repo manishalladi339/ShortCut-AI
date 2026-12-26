@@ -172,7 +172,9 @@ async def upload_part(asset_id: str, index: int, request: Request,
             if existing["sha256"]!=checksum:
                 raise HTTPException(409,detail="Part differs from the previously uploaded bytes.")
             return {"index":index,"bytes":size}
-        key=part_key(doc,index,checksum)
+        # Unique staging object for each writer prevents an identical
+        # concurrent retry from overwriting a part already being assembled.
+        key=part_key(doc,index,checksum+"-"+uuid.uuid4().hex)
         await run_in_threadpool(storage.upload_file,key,file,"application/octet-stream")
         update=await db.assets.update_one(
             {"id":asset_id,"user_id":user["id"],"upload_status":"pending",
@@ -181,8 +183,8 @@ async def upload_part(asset_id: str, index: int, request: Request,
         if not update.modified_count:
             current=await db.assets.find_one({"id":asset_id,"user_id":user["id"]},{"resumable":1})
             part=((current or {}).get("resumable") or {}).get("parts",{}).get("p"+str(index))
-            if not part or part["key"]!=key:
-                await run_in_threadpool(storage.delete,key)
+            await run_in_threadpool(storage.delete,key)
+            if not part or part["sha256"]!=checksum:
                 raise HTTPException(409,detail="Upload changed; refresh and retry.")
     return {"index":index,"bytes":size}
 
@@ -386,7 +388,9 @@ async def delete_asset(asset_id: str, user: dict = Depends(get_current_user)) ->
         )
 
     storage = get_storage()
-    if doc.get("resumable",{}).get("status")=="assembling" and (doc["resumable"].get("lease_until") or utc_now())>utc_now():
+    if doc.get("resumable",{}).get("status")=="assembling" and await db.assets.find_one(
+            {"id":asset_id,"user_id":user["id"],"resumable.status":"assembling",
+             "resumable.lease_until":{"$gt":utc_now()}},{"_id":1}):
         raise HTTPException(409,detail="The upload is being assembled. Try again shortly.")
     storage.delete(doc["storage_key"])
     if doc.get("resumable"):

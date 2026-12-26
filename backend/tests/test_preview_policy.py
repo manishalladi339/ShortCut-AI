@@ -83,3 +83,19 @@ def test_preview_scales_static_and_motion_positions_without_mutating_final():
     assert t["scale"] == 3.2
     assert plan.clips[0].metadata["_transform"] == transform
     assert transform["keyframes"][0]["position_x"] == 270
+
+
+
+def test_failed_clean_export_does_not_expose_download_url(monkeypatch):
+    from datetime import datetime,timezone
+    from routers import render
+    class Storage:
+        def presign_download(self,*args,**kwargs):
+            raise AssertionError("Failed export must not sign a download URL")
+    monkeypatch.setattr(render,"get_storage",lambda:Storage())
+    now=datetime.now(timezone.utc)
+    out=render._export_out(dict(id="failed",user_id="owner",project_id="p",
+        sequence_id="s",project_state_version=1,status="completed",
+        preset="vertical_1080p",job_id="job",storage_key="bad.mp4",
+        created_at=now,updated_at=now,qa_status="failed"))
+    assert out.download_url is None and out.preview_url is None

@@ -191,3 +191,18 @@ def test_qa_does_not_invent_new_timing_for_measured_transcript():
     with pytest.raises(ValueError, match="no currently supported safe QA fixes"):
         build_qa_fix_proposal(project_id="project-1", user_id="user-1",
                               state=state, export_doc=_export())
+
+
+
+def test_qa_repair_uses_prior_caption_in_same_lane():
+    state=_state()
+    seq=state["sequences"][0]
+    seq["captions"]=[
+        {"id":"a","start":0,"duration":2000,"text":"One","style":{}},
+        {"id":"title","start":500,"duration":5000,"text":"Title","style":{"source":"generated_overlay","vertical_position":"top"}},
+        {"id":"b","start":1000,"duration":2500,"text":"Two","style":{}}]
+    export=_export()
+    export["qa_report"]["issues"]=[{"code":"captions.overlap","auto_fixable":True,"evidence":{"caption_id":"b"}}]
+    result=build_qa_fix_proposal(project_id="project-1",user_id="user-1",state=state,export_doc=export)
+    cue=result["operations"][0]["payload"]["replacements"][0]
+    assert cue["start"]==2000 and cue["duration"]==1500 and cue["text"]=="Two"

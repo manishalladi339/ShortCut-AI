@@ -16,6 +16,7 @@ from typing import Any
 
 from core.config import settings
 from models.render_plan import RenderPlan
+from services.caption_qa_policy import can_retime, caption_lane
 
 
 _BLACK_RE = re.compile(
@@ -191,7 +192,7 @@ def analyze_plan_quality(plan: RenderPlan) -> tuple[list[dict], list[dict]]:
 
     captions = sorted(plan.captions, key=lambda cue: (cue.start, cue.id))
     caption_issue_count = 0
-    previous_end = -1
+    lane_ends = {}
     for cue in captions:
         start = _sec(plan, cue.start)
         end = _sec(plan, cue.start + cue.duration)
@@ -199,7 +200,9 @@ def analyze_plan_quality(plan: RenderPlan) -> tuple[list[dict], list[dict]]:
         words = len([word for word in cue.text.split() if word.strip()])
         reading_rate = words / duration
 
-        if cue.start < previous_end:
+        lane = caption_lane(cue.style)
+        safe_retime = can_retime(cue.style)
+        if cue.start < lane_ends.get(lane, -1):
             caption_issue_count += 1
             issues.append(
                 _issue(
@@ -210,11 +213,11 @@ def analyze_plan_quality(plan: RenderPlan) -> tuple[list[dict], list[dict]]:
                     start_sec=start,
                     end_sec=end,
                     evidence={"caption_id": cue.id},
-                    suggested_action="Review caption timing so simultaneous cues are intentional.",
-                    auto_fixable=True,
+                    suggested_action="Review overlapping captions in the same screen area.",
+                    auto_fixable=safe_retime,
                 )
             )
-        previous_end = max(previous_end, cue.start + cue.duration)
+        lane_ends[lane] = max(lane_ends.get(lane, -1), cue.start + cue.duration)
 
         if reading_rate > 4.5 and words >= 5:
             caption_issue_count += 1
@@ -249,8 +252,9 @@ def analyze_plan_quality(plan: RenderPlan) -> tuple[list[dict], list[dict]]:
                         "caption_id": cue.id,
                         "character_count": len(cue.text.strip()),
                     },
-                    suggested_action="Split this cue into shorter caption phrases.",
-                    auto_fixable=True,
+                    suggested_action=("Split this cue into shorter caption phrases." if safe_retime else
+                                      "Review caption layout or regenerate from measured word timestamps."),
+                    auto_fixable=safe_retime,
                 )
             )
 
@@ -268,8 +272,8 @@ def analyze_plan_quality(plan: RenderPlan) -> tuple[list[dict], list[dict]]:
                         "caption_id": cue.id,
                         "visual_duration_sec": round(primary_visual_duration, 3),
                     },
-                    suggested_action="Trim the caption to the primary visual timeline.",
-                    auto_fixable=True,
+                    suggested_action="Review the caption against the primary visual timeline.",
+                    auto_fixable=safe_retime,
                 )
             )
 

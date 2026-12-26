@@ -6,6 +6,7 @@ import uuid
 from collections import defaultdict
 from copy import deepcopy
 from typing import Any
+from services.caption_qa_policy import can_retime, caption_lane
 
 
 _SUPPORTED_CODES = {
@@ -201,8 +202,7 @@ def build_qa_fix_proposal(
         # Do not split or move measured cues using heuristic QA repairs.
         # They must stay aligned to the narration, and independent overlays
         # deliberately occupy different screen positions.
-        if (style.get("source") in {"narration_transcript", "generated_overlay", "voiceover_disclosure"}
-                or style.get("timing_quality") in {"provider_word_timestamps", "provider_segment_timestamps", "provider_timestamps", "chunk_aligned"}):
+        if not can_retime(style):
             continue
 
         original_start = int(cue.get("start") or 0)
@@ -212,11 +212,10 @@ def build_qa_fix_proposal(
         end = original_end
         applied_codes = set(codes)
 
-        if "captions.overlap" in codes and index > 0:
-            previous = captions[index - 1]
-            previous_end = int(previous.get("start") or 0) + int(
-                previous.get("duration") or 0
-            )
+        if "captions.overlap" in codes:
+            lane = caption_lane(style)
+            previous_end = max((int(prev.get("start") or 0)+int(prev.get("duration") or 0)
+                                for prev in captions[:index] if caption_lane(prev.get("style"))==lane),default=-1)
             if previous_end > start and original_end - previous_end >= min_ticks:
                 start = previous_end
             else:

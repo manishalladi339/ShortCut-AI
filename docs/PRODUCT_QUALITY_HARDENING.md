@@ -145,3 +145,15 @@ only through explicit user decisions, and never fabricate missing speech.
 - No direct S3 multipart acceleration or background-app resume is claimed.
   Automatic abandoned-session cleanup, concurrency/load testing, SDK58
   physical validation and cloud storage cost benchmarking remain pending.
+
+## Thirteenth implementation batch
+- Export QA distinguishes speech, top overlays and disclosure lanes rather
+  than treating intentional simultaneous text as an overlap defect. Measured
+  cue timing is not marked eligible for heuristic retiming.
+- Simplified UI displays technical quality findings and can request supported
+  safe repair proposals, review them, apply and render a new protected draft.
+  No automatic creative alteration or unbounded repair loop is introduced.
+- Failed clean artifacts cannot be issued a new download URL. Existing URLs
+  issued before the fix and earlier artifacts without QA are not recertified.
+- Upload staging writers use separate temporary object keys; active assembly
+  lease comparisons are made by MongoDB (avoids naive/aware datetime mismatch).

@@ -280,6 +280,15 @@ export default function CreateVideo() {
     if(clarification.kind==="create"){setIdea(combined);await create("ai",combined);}
     else{setChange(combined);await prepareChange(combined);}
   }
+  async function prepareQualityRepair(){
+    if(!id||!state||!result||busy||inFlight.current||result.project_state_version!==state.version)return;
+    if(!result.qa_report?.issues.some(issue=>issue.auto_fixable))return;
+    inFlight.current=true;setError("");setPhase("plan");setProposal(null);
+    try{
+      const next=await constrainedEditsApi.createQaFixProposal(id,result.id);
+      setProposal(next);setHistory(old=>[next,...old.filter(p=>p.id!==next.id)]);
+    }catch(e){setError(message(e));}finally{inFlight.current=false;setPhase(null);}
+  }
   async function applyChange(){
     if(!id||!proposal||busy||inFlight.current||proposal.project_state_version!==state?.version)return;
     inFlight.current=true;setError("");setPhase("plan");
@@ -368,7 +377,12 @@ export default function CreateVideo() {
           <VideoPreview url={url} protectedPreview={isPreview} />
         </View>
         {isPreview?<><Text style={{color:colors.textMedium}}>{t("previewHelp")}</Text><Button testID="approve-final-export" label={t("approveExport")} disabled={busy||result?.qa_status==="failed"} onPress={()=>void approveExport()}/></>:<>{Platform.OS==="ios"&&<Button label={t("savePhotos")} disabled={busy||result?.qa_status==="failed"} onPress={()=>void saveOrShare("save")}/>}<Button label={t(Platform.OS==="web"?"watch":"shareVideo")} disabled={busy||result?.qa_status==="failed"} onPress={()=>void saveOrShare("share")}/></>}
-        {result?.qa_status==="failed"&&<Text style={{color:colors.danger}}>{t("retry")} (quality check failed)</Text>}
+        {result?.qa_report&&<View style={{padding:12,gap:8,borderRadius:12,backgroundColor:colors.surface1}}>
+          <Text style={[typography.bodyMed,{color:result.qa_status==="failed"?colors.danger:colors.textHigh}]}>{t(result.qa_status==="passed"?"qualityPassed":result.qa_status==="failed"?"qualityFailed":"qualityReview")}</Text>
+          {result.qa_report.issues.slice(0,8).map((issue,i)=><View key={issue.code+i} style={{gap:3}}><Text style={{color:issue.severity==="error"?colors.danger:colors.textMedium}}>{issue.message}</Text>{issue.suggested_action&&<Text style={{color:colors.textLow,fontSize:12}}>{issue.suggested_action}</Text>}</View>)}
+          {isPreview&&result.qa_report.issues.some(issue=>issue.auto_fixable)&&<Button label={t("qualityRepair")} variant="secondary" disabled={busy} onPress={()=>void prepareQualityRepair()}/>}
+          {result.qa_report.issues.length>8&&<Text style={{color:colors.textLow}}>+ {result.qa_report.issues.length-8}</Text>}
+        </View>}
       </>}
       {hasEdit&&<>
         {history.length>0&&<View style={{gap:10,padding:14,borderRadius:12,backgroundColor:colors.surface1}}>

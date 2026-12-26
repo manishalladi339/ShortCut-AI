@@ -64,7 +64,7 @@ def _export_out(doc: dict) -> ExportOut:
     if doc.get("storage_key") and doc.get("status") == "completed":
         if doc["preset"] == PREVIEW_PRESET:
             preview_url = get_storage().presign_download(doc["storage_key"], ttl_seconds=600)
-        else:
+        elif doc.get("qa_status") != "failed":
             download_url = get_storage().presign_download(doc["storage_key"])
     return ExportOut(**{**doc, "download_url": download_url, "preview_url": preview_url})
 
