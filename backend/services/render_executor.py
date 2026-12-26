@@ -410,15 +410,19 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                     command.extend(["-i", str(source)])
 
             isolated_inputs = {}
+            isolation_cache = {}
             isolation_clips = [c for c in audio_clips if c.track_kind=="video" and c.volume>0 and c.metadata.get("audio_cleanup")=="isolate_voice"]
             try:
                 validate_budget([_ticks_to_seconds(c.source_duration, plan.timebase_numerator, plan.timebase_denominator) for c in isolation_clips])
                 for idx,clip in enumerate(isolation_clips):
                     start=_ticks_to_seconds(clip.source_start,plan.timebase_numerator,plan.timebase_denominator)
                     duration=_ticks_to_seconds(clip.source_duration,plan.timebase_numerator,plan.timebase_denominator)
-                    stem=isolate_clip(source_paths[clip.source_storage_key],start,duration,root/f"isolated-{idx}")
-                    isolated_inputs[clip.clip_id]=2+len(clip_input_index)+idx
-                    command.extend(["-i",str(stem)])
+                    key=(clip.source_storage_key,clip.source_start,clip.source_duration)
+                    if key not in isolation_cache:
+                        stem=isolate_clip(source_paths[clip.source_storage_key],start,duration,root/f"isolated-{idx}")
+                        isolation_cache[key]=2+len(clip_input_index)+len(isolation_cache)
+                        command.extend(["-i",str(stem)])
+                    isolated_inputs[clip.clip_id]=isolation_cache[key]
             except (VoiceIsolationError,OSError,ValueError) as exc:
                 raise RenderExecutionError(str(exc)) from exc
             source_seconds = perf_counter() - source_started
