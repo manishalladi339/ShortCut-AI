@@ -100,3 +100,42 @@ def test_caption_revision_does_not_translate_generated_title(monkeypatch):
     assert len(operations) == 1 and operations[0]["payload"]["caption_id"] == "a"
     assert operations[0]["payload"]["text"] == "ఉప్పు వేయండి"
     assert cache["output_copy_key"] == "revision"
+
+
+def test_exact_title_does_not_require_model_to_rewrite_it(monkeypatch):
+    import asyncio
+    from services import output_languages
+    async def fail_copy(**kwargs):
+        raise AssertionError("Exact title alone does not require generated copy")
+    monkeypatch.setattr(output_languages,"localized_copy",fail_copy)
+    original="అమ్మ చేతి వంట"
+    body=CreateAIEditPlanRequest(locale="te",objective="Show the exact title '"+original+"' in Telugu.")
+    prefs=apply_brief(body,json.dumps({"objective":"Show title","output_languages":{
+        "overlay_language":"te","overlay_request":"opening title","overlay_text":original}})).output_languages
+    state={"active_sequence_id":"s","sequences":[{"id":"s","timebase":{"numerator":1000,"denominator":1}}]}
+    plan={"user_id":"u","project_id":"p","operations":[
+        {"operation":"add_clip","payload":{"timeline_start":0,"duration":10000,"volume":1}}]}
+    asyncio.run(output_languages.prepare_output_languages(plan,state,prefs))
+    assert plan["operations"][-1]["payload"]["text"]==original
+    with pytest.raises(HTTPException):
+        apply_brief(body,json.dumps({"objective":"Show title","output_languages":{
+            "overlay_language":"te","overlay_request":"opening title","overlay_text":"invented"}}))
+
+
+def test_source_word_mode_same_language_without_translation(monkeypatch):
+    import asyncio
+    from services import output_languages
+    async def fail_copy(**kwargs):
+        raise AssertionError("Same-language word mode must not translate")
+    monkeypatch.setattr(output_languages,"localized_copy",fail_copy)
+    state={"active_sequence_id":"s","sequences":[{"id":"s","timebase":{"numerator":1000,"denominator":1}}]}
+    plan={"user_id":"u","project_id":"p","operations":[
+        {"operation":"add_clip","payload":{"timeline_start":0,"duration":10000,"volume":1}},
+        {"operation":"add_caption","payload":{"start":0,"duration":500,"text":"ఉప్పు","style":{
+            "source":"transcript","timing_quality":"provider_word_timestamps","caption_granularity":"word","original_language":"te"}}}]}
+    asyncio.run(output_languages.prepare_output_languages(plan,state,
+        OutputLanguagePreferences(caption_language="te",caption_granularity="word")))
+    assert plan["operations"][1]["payload"]["text"]=="ఉప్పు"
+    with pytest.raises(HTTPException):
+        asyncio.run(output_languages.prepare_output_languages(plan,state,
+            OutputLanguagePreferences(caption_language="hi",caption_granularity="word")))

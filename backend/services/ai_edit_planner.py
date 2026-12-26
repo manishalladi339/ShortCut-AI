@@ -833,11 +833,17 @@ async def build_plan(
                 )
 
         if body.include_captions and (not visual_only or process_mode):
+            from services.output_languages import source_language_code
+            prefs=body.output_languages
+            uses_narration=(prefs.caption_source=="narration" or
+                            (prefs.caption_source=="auto" and bool(prefs.voiceover_language)))
+            granularity="phrase" if uses_narration else prefs.caption_granularity
+            language=source_language_code(record.get("language"))
             try:
                 measured_cues = verified_source_cues(
                     record=record, source_ranges=source_segments,
                     timeline_start=candidate_timeline_start,
-                    ticks_per_second=ticks_per_second,
+                    ticks_per_second=ticks_per_second, granularity=granularity,
                 )
             except SpeechQualityError as exc:
                 raise HTTPException(422, detail={"error": {
@@ -857,6 +863,8 @@ async def build_plan(
                             "speaker": cue.get("speaker") or candidate.get("primary_speaker"),
                             **learned_caption_style,
                             "timing_quality": cue["timing_quality"],
+                            "caption_granularity": granularity,
+                            "original_language": language,
                         },
                     },
                     "reason": "Speech caption mapped from measured source timing to retained footage",

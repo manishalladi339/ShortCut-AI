@@ -80,10 +80,10 @@ Code trace: `backend/services/creation_intent.py`, `edit_intent_language.py`, `o
 | 052 | Translate all current subtitles to Telugu; keep timing. | Existing phrase subtitles | Only translated caption text/style; no retiming. | Normalize translate captions to te; language revision preserves start/duration. | M |
 | 053 | Restore subtitles to original language. | Previously translated draft | Restore stored original text. | translate captions to original uses saved original_text. | C |
 | 054 | Translate just the first five seconds to Hindi. | Existing draft | Translate only scoped captions. | Whole-video language revision only; clarify or reject. | G |
-| 055 | Give word-by-word captions for original Telugu speech. | Original ASR word timestamps | Karaoke-style individual original words. | Current word granularity restricted to same-language generated narration; source phrase cues supported, source word karaoke absent. | G |
+| 055 | Give word-by-word captions for original Telugu speech. | Original ASR word timestamps | Karaoke-style individual original words. | Standard source word display implemented with measured timestamps and same-language provenance; rejects coarse/overlapping timing. Not within-phrase karaoke. Batch mode still phrase-only. | M |
 | 056 | Generate Kannada narration, mute original audio, use Tamil phrase subtitles. | Single initial edit 5–90s | Independent voice and subtitle languages, synthetic disclosure. | Voiceover branch is off by default; opt-in can generate, align and translate; live quality unverified. | G |
 | 057 | Add a Telugu voiceover to my existing edited reel. | Existing timeline | New narration with review. | Post-draft narration revision not supported. | G |
-| 058 | Show the exact title 'అమ్మ చేతి వంట' in Telugu. | Initial plan | Literal title, no paraphrase. | Overlay copy is model-produced; requested language metadata checked, literal equality not guaranteed. | G |
+| 058 | Show the exact title 'అమ్మ చేతి వంట' in Telugu. | Initial plan | Literal title, no paraphrase. | Explicit overlay_text must appear verbatim in original brief; literal bypasses generated copy and is checked by compliance. Depends on interpreter correctly extracting it. | M |
 | 059 | Translate into Japanese. | Outside six supported languages | Ask for supported language, never substitute English. | Schema restricts language enum; adapter instructed to clarify. | R |
 
 ## U4 — Reference-based editing
@@ -187,13 +187,13 @@ Code trace: `backend/services/preview_policy.py`, `backend/routers/render.py`, `
 
 ## Results summary
 
-130 scenarios: 30 code-supported, 34 model/device-dependent, 39 safe boundary/clarification, 27 gaps. These are classifications, not empirical pass counts. The release gate is **not met**. In particular do not label all prompts as passed: no actual model predictions were collected. 
+130 scenarios: 30 code-supported, 36 model/device-dependent, 39 safe boundary/clarification, 25 gaps. These are classifications, not empirical pass counts. The release gate is **not met**. In particular do not label all prompts as passed: no actual model predictions were collected. 
 
 ### Remaining blockers to the stated vision
 
 - Dense continuous subject/action tracking and verification of every procedural step; exact requested action-only filtering and subjective creative quality.
-- Richer initial structured constraints (exact duration, exact number of cuts, literal title integrity, precise transition/effect/music choices); natural-language model accuracy and accent/code-mix ASR.
-- Expanded scoped revision operations (slowing down, multiple disjoint intervals, scoped audio volume/translation, original-speech karaoke, later voiceover/title changes, conversational variants and redo).
+- Richer initial structured constraints (exact duration, exact number of cuts, precise transition/effect/music choices); natural-language model accuracy and accent/code-mix ASR.
+- Expanded scoped revision operations (slowing down, multiple disjoint intervals, scoped audio volume/translation, within-phrase karaoke, later voiceover/title changes, conversational variants and redo).
 - Visual/procedural repurposing and optional narration/title/music in batch mode. Per-reel fingerprint reuse is implemented; native validation and legacy migration remain. Batch MVP as currently documented is spoken highlights only.
 - Native playback/capture, upload/retry, Photos/share and real SDR/HDR/translated-script output qualification; no absolute screenshot/DRM claim.
 - Commercial entitlement, payment, cost measurements, reliable provider billing and production deployment; clean exports in production deliberately disabled.
@@ -206,3 +206,5 @@ Code trace: `backend/services/preview_policy.py`, `backend/routers/render.py`, `
 This report is versioned alongside the source. Existing detailed tests: `backend/tests/test_creation_benchmark.py`, `test_multilingual_contracts.py`, `test_process_story.py`, `test_repurpose.py`, `test_constrained_editing.py`, `test_preview_policy.py`, `test_video_color.py`, `test_speech_quality.py`, `test_audio_cleanup.py`, and browser smoke. Latest baseline before audit patches was 494 backend tests and 3 browser tests passing. Subsequent results must be checked separately.
 
 Audit follow-up: independent reel render identity added after the listed baseline. Row for the unchanged reel preview updated to code-supported conditional on new fingerprint-bearing artifacts. Regression verification is separate.
+
+Audit follow-up: original-speech individual word display and explicit literal title support implemented. Two scenario classifications changed from G to M because the live interpreter/ASR remains unmeasured. Neither is counted as an empirical pass.

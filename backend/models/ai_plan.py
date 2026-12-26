@@ -19,9 +19,16 @@ class OutputLanguagePreferences(BaseModel):
     caption_granularity: Literal["phrase", "word"] = "phrase"
     overlay_language: OutputLanguage | None = None
     overlay_request: str | None = Field(default=None, max_length=500)
+    overlay_text: str | None = Field(default=None, min_length=1, max_length=500)
     voiceover_language: OutputLanguage | None = None
     voiceover_tone: Literal["natural", "energetic", "calm", "professional"] = "natural"
     original_audio: Literal["preserve", "duck", "mute"] = "preserve"
+
+    @model_validator(mode="after")
+    def literal_overlay_requires_request(self):
+        if self.overlay_text is not None and (not self.overlay_request or not self.overlay_text.strip()):
+            raise ValueError("Exact overlay text requires a nonempty overlay request")
+        return self
 
 
 class HighlightCandidate(BaseModel):

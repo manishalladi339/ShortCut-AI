@@ -17,7 +17,7 @@ def _rows(items):
     return sorted(rows, key=lambda row: (row[0], row[1]))
 
 
-def source_caption_cues(*, record, source_ranges, timeline_start, ticks_per_second):
+def source_caption_cues(*, record, source_ranges, timeline_start, ticks_per_second, granularity="phrase"):
     """Use word timestamps when present, otherwise whole measured speech segments.
 
     Map each retained clip using exactly the same tick rounding as the planner.
@@ -29,6 +29,13 @@ def source_caption_cues(*, record, source_ranges, timeline_start, ticks_per_seco
         raise ValueError("Invalid caption timebase")
     words = _rows(record.get("words"))
     segments = _rows(record.get("segments"))
+    if granularity not in {"phrase","word"}:
+        raise ValueError("Unsupported caption granularity")
+    if granularity == "word" and not words and any(
+        end > part["start"] and start < part["end"]
+        for start,end,_,_ in segments for part in source_ranges
+    ):
+        raise ValueError("Source word-by-word captions require measured word timestamps")
     cues = []
     cursor = int(timeline_start)
     for part in source_ranges:
@@ -47,6 +54,8 @@ def source_caption_cues(*, record, source_ranges, timeline_start, ticks_per_seco
                 previous = cues[-1]
                 previous_end = previous["start"] + previous["duration"]
                 if start < previous_end:
+                    if granularity == "word":
+                        raise ValueError("Overlapping measured words cannot be displayed individually without guessing timing")
                     # Overlapping ASR times must not discard a spoken phrase.
                     combined = previous["text"] + " " + text
                     if end > cursor and len(combined) <= 500:
@@ -54,6 +63,8 @@ def source_caption_cues(*, record, source_ranges, timeline_start, ticks_per_seco
                         previous["duration"] = max(previous_end, end)-previous["start"]
                         return
                     start = max(start, previous_end)
+            if granularity == "word" and (len(text.split()) != 1 or end <= start):
+                raise ValueError("Cannot display an individual measured word without guessing timing")
             if end > start and 0 < len(text) <= 500:
                 cues.append({"start": start, "duration": end-start, "text": text,
                              "speaker": group[0][3], "timing_quality": quality})
@@ -65,6 +76,9 @@ def source_caption_cues(*, record, source_ranges, timeline_start, ticks_per_seco
                 # A word cut at the boundary is still represented, with its
                 # cue clamped to the retained portion.
                 if row[1] <= a or row[0] >= b:
+                    continue
+                if granularity == "word":
+                    emit([row], "provider_word_timestamps")
                     continue
                 if group and (len(group) >= 6 or row[1]-group[0][0] > 2.5
                               or row[0]-group[-1][1] > .45

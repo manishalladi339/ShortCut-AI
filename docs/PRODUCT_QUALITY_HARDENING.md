@@ -290,3 +290,14 @@ only through explicit user decisions, and never fabricate missing speech.
   an assumption; bump fingerprint namespace when renderer policy changes.
 - The simplified UI uses the server-verified current project version for playback,
   QA repair, approval and delivery. Global optimistic state concurrency is unchanged.
+
+## Twenty-eighth implementation batch (source words and exact titles)
+- Standard single-video plans support original-language individual word cues only
+  with measured source word timing. Coarse, overlapping or translated word timing
+  rejects safely instead of fabricating alignment. This is individual cue display,
+  not within-phrase karaoke highlighting. Batch word mode remains unsupported.
+- Exact literal overlay text is a separate structured field, checked against the
+  original user brief and emitted without rewriting. A title-only literal does not
+  need a generated-copy call. Same-language measured subtitles avoid unnecessary
+  translation when source language metadata is known. ASR/model accuracy and
+  native-script layout remain live acceptance gates.

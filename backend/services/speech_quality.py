@@ -49,15 +49,18 @@ def protect_speech_ranges(record, source_ranges):
     return retained
 
 
-def verified_source_cues(*, record, source_ranges, timeline_start, ticks_per_second):
+def verified_source_cues(*, record, source_ranges, timeline_start, ticks_per_second, granularity="phrase"):
     """Generate cues and compare their text to all measured retained speech.
 
     Verify original-language text before optional translation. This cannot
     verify words the recognizer never returned, or translation quality.
     """
-    cues = source_caption_cues(record=record, source_ranges=source_ranges,
-                               timeline_start=timeline_start,
-                               ticks_per_second=ticks_per_second)
+    try:
+        cues = source_caption_cues(record=record, source_ranges=source_ranges,
+                                   timeline_start=timeline_start,
+                                   ticks_per_second=ticks_per_second, granularity=granularity)
+    except ValueError as exc:
+        raise SpeechQualityError(str(exc)) from exc
     speech = _rows(record.get("words")) or _rows(record.get("segments"))
     expected = []
     for part in source_ranges:

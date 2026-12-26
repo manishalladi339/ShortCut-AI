@@ -56,6 +56,8 @@ def inspect_requirements(*, operations, body, ticks_per_second):
         issue("intent.overlay","On-screen text was added or omitted contrary to the request.")
     if prefs.overlay_request and any((c.get("style") or {}).get("output_language") != prefs.overlay_language for c in overlays):
         issue("intent.overlay_language","The on-screen text language does not match the request.")
+    if prefs.overlay_text is not None and (len(overlays)!=1 or overlays[0].get("text")!=prefs.overlay_text):
+        issue("intent.literal_overlay","The exact title text supplied by the creator was changed.")
     if bool(body.music_asset_id) != bool(music) or any(c.get("asset_id") != body.music_asset_id for c in music):
         issue("intent.music","The proposed music differs from the selected music asset.")
     for cue in captions:

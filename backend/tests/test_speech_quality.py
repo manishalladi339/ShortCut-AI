@@ -58,3 +58,23 @@ def test_chained_overlapping_word_boundaries():
                          {"start": 2, "end": 3, "text": "c"}]}
     assert protect_speech_ranges(record, [{"start": .5, "end": 2.5}]) == [
         {"start": 1.4, "end": 2}]
+
+
+def test_original_word_by_word_uses_measured_times_after_compaction():
+    record={"words":[{"start":.2,"end":.5,"text":"ఉప్పు"},
+                     {"start":.6,"end":.9,"text":"వేయండి"},
+                     {"start":4.2,"end":4.6,"text":"కలపండి"}]}
+    cues=verified_source_cues(record=record,source_ranges=[{"start":0,"end":1},{"start":4,"end":5}],
+                              timeline_start=0,ticks_per_second=1000,granularity="word")
+    assert [(c["start"],c["duration"],c["text"]) for c in cues]==[
+        (200,300,"ఉప్పు"),(600,300,"వేయండి"),(1200,400,"కలపండి")]
+
+
+def test_word_mode_rejects_coarse_or_overlapping_timing():
+    for record in (
+        {"segments":[{"start":0,"end":1,"text":"Two words"}]},
+        {"words":[{"start":0,"end":.8,"text":"One"},{"start":.5,"end":1,"text":"Two"}]},
+    ):
+        with pytest.raises(SpeechQualityError):
+            verified_source_cues(record=record,source_ranges=[{"start":0,"end":1}],
+                                 timeline_start=0,ticks_per_second=1000,granularity="word")

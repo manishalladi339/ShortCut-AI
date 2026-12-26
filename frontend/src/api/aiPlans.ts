@@ -87,6 +87,7 @@ export interface OutputLanguagePreferences {
   caption_granularity?: "phrase" | "word";
   overlay_language?: OutputLanguage | null;
   overlay_request?: string | null;
+  overlay_text?: string | null;
   voiceover_language?: OutputLanguage | null;
   voiceover_tone?: "natural" | "energetic" | "calm" | "professional";
   original_audio?: "preserve" | "duck" | "mute";

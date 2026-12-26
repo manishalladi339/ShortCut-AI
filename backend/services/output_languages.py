@@ -151,6 +151,12 @@ async def localized_copy(*, user_id: str, project_id: str, payload: dict) -> dic
     return {**result, "key": key}
 
 
+def source_language_code(value):
+    language=str(value or "").strip().lower()
+    return next((code for code,name in LANGUAGES.items()
+                 if language in {code,name.lower()}),None)
+
+
 def original_caption(payload: dict) -> str:
     return str((payload.get("style") or {}).get("original_text") or payload.get("text") or "")
 
@@ -173,9 +179,20 @@ async def prepare_output_languages(plan: dict, state: dict, prefs: OutputLanguag
     if narration_captions and not prefs.voiceover_language:
         raise _error("Narration subtitles require a generated voiceover.")
     if include_captions and prefs.caption_granularity == "word":
-        if not narration_captions or prefs.caption_language not in {"original", prefs.voiceover_language}:
-            raise _error("Word-by-word subtitles require narration in the same language. Translated subtitles use phrases.")
-    translate = include_captions and not narration_captions and prefs.caption_language != "original" and bool(captions)
+        if narration_captions:
+            if prefs.caption_language not in {"original", prefs.voiceover_language}:
+                raise _error("Translated subtitles use phrases, not invented word timings.")
+        else:
+            if not captions or any((op["payload"].get("style") or {}).get("caption_granularity")!="word" or
+                (op["payload"].get("style") or {}).get("timing_quality")!="provider_word_timestamps" for op in captions):
+                raise _error("Original word-by-word subtitles require measured source word timing.")
+            if prefs.caption_language!="original" and any(
+                (op["payload"].get("style") or {}).get("original_language")!=prefs.caption_language for op in captions):
+                raise _error("Translated subtitles use phrases, not invented word timings.")
+    same_source_language=bool(captions) and all(
+        (op["payload"].get("style") or {}).get("original_language")==prefs.caption_language
+        for op in captions)
+    translate = include_captions and not narration_captions and prefs.caption_language != "original" and bool(captions) and not same_source_language
     if include_captions and not narration_captions and prefs.caption_language != "original" and not captions:
         raise _error("No spoken captions are available to translate. Request on-screen text instead, or use footage with speech.")
     if narration_captions:
@@ -194,13 +211,21 @@ async def prepare_output_languages(plan: dict, state: dict, prefs: OutputLanguag
             raise _error("AI voiceover is an opt-in beta feature and is not enabled on this server.", 503)
         if not 5 <= end/tps <= 90:
             raise _error("AI voiceover beta supports video edits between 5 and 90 seconds.")
-    if translate or prefs.overlay_request or prefs.voiceover_language:
+    literal=prefs.overlay_text
+    if literal:
+        try:
+            validate_requested_script(literal, LANGUAGES.get(prefs.overlay_language))
+        except ValueError as exc:
+            raise _error("Exact title text does not match the requested output script.") from exc
+    generate_overlay=bool(prefs.overlay_request and literal is None)
+    result={"captions":[],"overlay":literal or "","narration":""}
+    if translate or generate_overlay or prefs.voiceover_language:
         payload = {
             "caption_language": LANGUAGES.get(prefs.caption_language),
             "captions": [{"text": original_caption(op["payload"]),
                           "seconds": op["payload"]["duration"] / tps} for op in captions] if translate else [],
-            "overlay_language": LANGUAGES.get(prefs.overlay_language) if prefs.overlay_request else None,
-            "overlay_request": prefs.overlay_request,
+            "overlay_language": LANGUAGES.get(prefs.overlay_language) if generate_overlay else None,
+            "overlay_request": prefs.overlay_request if generate_overlay else None,
             "voiceover_language": LANGUAGES.get(prefs.voiceover_language),
             "narration_seconds": round(end/tps, 2) if prefs.voiceover_language else None,
             "narration_brief": plan.get("objective") if prefs.voiceover_language else None,
@@ -209,23 +234,27 @@ async def prepare_output_languages(plan: dict, state: dict, prefs: OutputLanguag
         }
         result = await localized_copy(user_id=plan["user_id"], project_id=plan["project_id"], payload=payload)
         plan["output_copy_key"] = result.pop("key")
+        if literal is not None:
+            result["overlay"]=literal
         plan["output_copy"] = result
         if translate:
             for op, text in zip(captions, result["captions"], strict=True):
                 op["payload"] = translated_caption(op["payload"], text, prefs.caption_language)
                 op["reason"] = "Translated the original spoken caption without changing timing"
-        if prefs.overlay_request:
-            end = max((op["payload"]["timeline_start"] + op["payload"]["duration"]
-                       for op in ops if op["operation"] == "add_clip"), default=0)
-            duration = min(round(3 * tps), end)
-            if duration <= 0:
-                raise _error("No visual timeline is available for the text overlay.")
-            closing = bool(re.search(r"\b(?:closing|end|cta|call.to.action)\b", prefs.overlay_request, re.I))
-            ops.append({"operation": "add_caption", "reason": "Requested on-screen text",
-                        "payload": {"sequence_id": sequence["id"], "start": end-duration if closing else 0,
-                                    "duration": duration, "text": result["overlay"],
-                                    "style": {"source": "generated_overlay", "vertical_position": "top",
-                                              "preset": "social", "output_language": prefs.overlay_language}}})
+    if prefs.overlay_request:
+        if literal is not None:
+            plan["output_copy"]=result
+        end = max((op["payload"]["timeline_start"] + op["payload"]["duration"]
+                   for op in ops if op["operation"] == "add_clip"), default=0)
+        duration = min(round(3 * tps), end)
+        if duration <= 0:
+            raise _error("No visual timeline is available for the text overlay.")
+        closing = bool(re.search(r"\b(?:closing|end|cta|call.to.action)\b", prefs.overlay_request, re.I))
+        ops.append({"operation": "add_caption", "reason": "Requested on-screen text",
+                    "payload": {"sequence_id": sequence["id"], "start": end-duration if closing else 0,
+                                "duration": duration, "text": result["overlay"],
+                                "style": {"source": "generated_overlay", "vertical_position": "top",
+                                          "preset": "social", "output_language": prefs.overlay_language}}})
     if prefs.voiceover_language:
         from services.voiceover import add_voiceover_to_plan
         asset, clip_payload = await add_voiceover_to_plan(plan, sequence, prefs, end, tps)

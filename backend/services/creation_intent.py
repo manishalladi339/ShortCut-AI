@@ -67,6 +67,9 @@ def apply_brief(body: CreateAIEditPlanRequest, content: str) -> CreateAIEditPlan
             allowed = body.output_languages.model_fields.keys()
             if any(key not in allowed for key in language_updates):
                 raise ValueError("Unknown output language field")
+            literal = language_updates.get("overlay_text")
+            if literal is not None and (not isinstance(literal,str) or not literal.strip() or literal not in (body.objective or "")):
+                raise ValueError("Exact overlay text must appear verbatim in the creator's original brief")
             updates["output_languages"] = {
                 **body.output_languages.model_dump(),
                 **{key: value for key, value in language_updates.items() if value is not None},
@@ -116,8 +119,9 @@ async def interpret_creation(body: CreateAIEditPlanRequest, context: list[dict])
         "Return output_languages as an object containing only explicitly requested output settings: "
         "caption_language (original/en/hi/te/ta/kn/ml), caption_source (auto/source/narration), "
         "caption_granularity (phrase/word; word only for explicitly requested word-by-word captions "
-        "in the narration's own language), overlay_language (en/hi/te/ta/kn/ml), "
-        "overlay_request (short description of requested title/hook/end text; preserve exact wording if supplied), "
+        "in the measured source speech's own language or generated narration's own language), overlay_language (en/hi/te/ta/kn/ml), "
+        "overlay_request (short description of requested title/hook/end text), "
+        "overlay_text (only when the creator supplies exact literal title/CTA wording, copy that wording verbatim from the brief; otherwise null), "
         "voiceover_language (en/hi/te/ta/kn/ml), voiceover_tone (natural/energetic/calm/professional), "
         "original_audio (preserve/duck/mute). The preferred UI locale is NEVER an output language preference. "
         "Only set overlay_request or voiceover_language when specifically requested; if an output language is "
@@ -125,7 +129,7 @@ async def interpret_creation(body: CreateAIEditPlanRequest, context: list[dict])
         "If subtitles are requested, set include_captions=true. By default subtitles follow generated narration "
         "when present, otherwise source speech. Explicitly requested source subtitles remain source subtitles. "
         "When subtitle language differs from narration, use phrase captions, not invented target-language word timings. "
-        "Word-by-word captions require generated narration. Do not translate literal requested overlay text "
+        "Word-by-word captions require measured word timing in the same language as the speech; never invent translated word timing. Do not translate literal requested overlay text "
         "into the English objective; preserve it verbatim in overlay_request. "
         "Do not confuse target duration and a timestamp. Never invent footage or change the user's meaning."
     )
