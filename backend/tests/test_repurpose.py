@@ -177,3 +177,94 @@ def test_visual_repurposing_refuses_sparse_or_repeated_evidence():
     assert visual_candidate_windows({"visual_observations":[{"time":5,"description":"One action"}]},20,60)==[]
     assert visual_candidate_windows({"visual_observations":[{"time":5,"description":"Same"},
         {"time":15,"description":"Same"}]},20,60)==[]
+
+
+def _output_fixture(body):
+    row = {"start": 0, "end": 20, "hook": "Add salt.",
+           "text": "Add salt. Stir the ingredients.", "editorial_score": 90,
+           "segments": [{"start": 0, "end": 20, "text": "Add salt. Stir the ingredients."}]}
+    record = {"id": "analysis", "segments": row["segments"]}
+    return row, create_sequence(row, {"id": "source"}, record, 1, 2, body)
+
+
+def test_batch_literal_title_and_selected_music_preserve_source(monkeypatch):
+    import asyncio
+    from services import output_languages
+    from services.repurpose import prepare_reel_output, reel_operations
+    from services.instruction_compliance import inspect_requirements
+    body = CreateAIEditPlanRequest(reel_count=2, target_duration_sec=20,
+        smart_reframe=False, include_captions=False, music_asset_id="music",
+        output_languages={"overlay_language": "te", "overlay_request": "opening title",
+                          "overlay_text": "అమ్మ చేతి వంట"})
+    row, seq = _output_fixture(body)
+    async def unexpected_copy(**kwargs):
+        pytest.fail("A literal title must not spend AI credits")
+    monkeypatch.setattr(output_languages, "localized_copy", unexpected_copy)
+    original = seq["tracks"][0]["clips"][0].copy()
+    asyncio.run(prepare_reel_output(seq, row, body, "u", "p",
+                                   {"id": "music", "duration_sec": 25}))
+    assert seq["tracks"][0]["clips"][0] == original
+    title = seq["captions"][0]
+    assert title["text"] == "అమ్మ చేతి వంట" and title["start"] == 0 and title["duration"] == 3000
+    music = next(t for t in seq["tracks"] if t["kind"] == "audio")["clips"][0]
+    assert music["asset_id"] == "music" and music["duration"] == 20000
+    assert music["ducking"]["enabled"] and music["metadata"]["music_bed"]
+    assert inspect_requirements(operations=reel_operations(seq), body=body,
+                                ticks_per_second=1000)["status"] == "passed"
+
+
+def test_batch_rejects_short_music_without_mutating_reel():
+    import asyncio
+    import copy
+    from fastapi import HTTPException
+    from services.repurpose import prepare_reel_output
+    body = CreateAIEditPlanRequest(reel_count=2, target_duration_sec=20, include_captions=False,
+                                   music_asset_id="music", smart_reframe=False)
+    row, seq = _output_fixture(body)
+    before = copy.deepcopy(seq)
+    with pytest.raises(HTTPException):
+        asyncio.run(prepare_reel_output(seq, row, body, "u", "p", {"id": "music", "duration_sec": 5}))
+    assert seq == before
+
+
+def test_batch_narration_uses_measured_caption_pipeline_and_preserves_disclosure(monkeypatch):
+    import asyncio
+    from services import output_languages, voiceover, narration_alignment
+    from services.repurpose import prepare_reel_output, reel_operations
+    from services.instruction_compliance import inspect_requirements
+    body = CreateAIEditPlanRequest(reel_count=2, target_duration_sec=20, smart_reframe=False,
+        output_languages={"voiceover_language": "kn", "caption_language": "ta",
+                          "caption_source": "narration", "original_audio": "mute"})
+    row, seq = _output_fixture(body)
+    assert not seq["captions"]
+    monkeypatch.setattr(output_languages.settings, "VOICEOVER_ENABLED", True)
+    monkeypatch.setattr(output_languages.settings, "OPENAI_API_KEY", "test-only")
+    monkeypatch.setattr(narration_alignment, "ensure_alignment_available", lambda: None)
+    async def script_copy(**kwargs):
+        assert kwargs["payload"]["evidence"] == [row["text"]]
+        assert kwargs["payload"]["voiceover_language"] == "Kannada"
+        return {"captions": [], "overlay": "", "narration": "ಉಪ್ಪು ಹಾಕಿ", "key": "script"}
+    async def fake_asset(plan, prefs, script):
+        assert script == "ಉಪ್ಪು ಹಾಕಿ"
+        return {"id": "narration", "duration_sec": 2}
+    async def fake_words(asset, script, language):
+        assert language == "kn"
+        return [{"word": "ಉಪ್ಪು", "start": 0.2, "end": 0.7},
+                {"word": "ಹಾಕಿ", "start": 0.9, "end": 1.6}]
+    async def translate(**kwargs):
+        assert kwargs["payload"]["caption_language"] == "Tamil"
+        return {"captions": ["உப்பு சேர்க்கவும்"], "overlay": "", "narration": "", "key": "translation"}
+    monkeypatch.setattr(output_languages, "localized_copy", script_copy)
+    monkeypatch.setattr(voiceover, "owned_voiceover", fake_asset)
+    monkeypatch.setattr(narration_alignment, "aligned_words", fake_words)
+    monkeypatch.setattr(narration_alignment, "localized_copy", translate)
+    asyncio.run(prepare_reel_output(seq, row, body, "u", "p"))
+    assert seq["tracks"][0]["clips"][0]["volume"] == 0
+    narration = next(t for t in seq["tracks"] if t["kind"] == "audio")["clips"][0]
+    assert narration["asset_id"] == "narration" and narration["volume"] == 1
+    caption = next(c for c in seq["captions"] if c["style"]["source"] == "narration_transcript")
+    assert (caption["start"], caption["duration"], caption["text"]) == (200, 1400, "உப்பு சேர்க்கவும்")
+    assert caption["style"]["original_language"] == "kn"
+    assert any(c["style"]["source"] == "voiceover_disclosure" for c in seq["captions"])
+    assert inspect_requirements(operations=reel_operations(seq), body=body,
+                                ticks_per_second=1000)["status"] == "passed"
