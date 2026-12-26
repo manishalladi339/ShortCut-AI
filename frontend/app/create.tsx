@@ -20,7 +20,7 @@ import { colors, spacing, typography } from "@/src/theme";
 import VideoPreview from "@/src/components/VideoPreview";
 import VoiceInstruction from "@/src/components/VoiceInstruction";
 
-type Picked = { uri: string; name: string; mime: string; size: number; kind: "video" | "image" };
+type Picked = { uri: string; name: string; mime: string; size: number; kind: "video" | "image" | "audio" };
 const pause = (ms:number) => new Promise<void>(resolve => setTimeout(resolve,ms));
 function activeVideo(state:ProjectState,sequenceId=state.active_sequence_id) { return state.sequences.find(s=>s.id===sequenceId)?.tracks.find(t=>t.kind==="video"); }
 function isCurrentArtifact(artifact:ExportArtifact,state:ProjectState) {
@@ -41,6 +41,7 @@ export default function CreateVideo() {
   const router=useRouter(); const params=useLocalSearchParams<{id?:string}>(); const { user,loading:authLoading }=useAuth(); const { locale,t,loading:localeLoading }=useLocale();
   const [id,setId]=useState<string|undefined>(params.id);
   const [picked,setPicked]=useState<Picked[]>([]); const [assets,setAssets]=useState<Asset[]>([]);
+  const [musicId,setMusicId]=useState<string|null>(null);
   const [reference,setReference]=useState<Picked|null>(null);
   const [referenceId,setReferenceId]=useState<string|null>(null);
   const [referenceRights,setReferenceRights]=useState(false);
@@ -108,6 +109,19 @@ export default function CreateVideo() {
     try { const r=await DocumentPicker.getDocumentAsync({type:["video/*","image/*"],multiple:true,copyToCacheDirectory:true});
       if(r.canceled)return;
       setPicked(old=>[...old,...r.assets.map(a=>({uri:a.uri,name:a.name,mime:a.mimeType??"application/octet-stream",size:a.size??0,kind:(a.mimeType?.startsWith("video/")||/\.(mp4|mov|m4v|webm)$/i.test(a.name))?"video" as const:"image" as const}))].slice(0,12));
+    }catch(e){setError(message(e));}
+  }
+  async function chooseMusic(){
+    try{
+      setError("");
+      const r=await DocumentPicker.getDocumentAsync({type:["audio/*"],multiple:false,copyToCacheDirectory:true});
+      if(r.canceled||!r.assets[0])return;
+      const a=r.assets[0];
+      const extension=a.name.split(".").pop()?.toLowerCase();
+      const mime=a.mimeType?.startsWith("audio/")?a.mimeType:({mp3:"audio/mpeg",wav:"audio/wav",m4a:"audio/mp4",aac:"audio/aac",flac:"audio/flac",ogg:"audio/ogg"} as Record<string,string>)[extension??""];
+      if(!mime){setError(t("musicUnavailable"));return;}
+      setPicked(old=>[...old.filter(p=>p.kind!=="audio"),{uri:a.uri,name:a.name,mime,size:a.size??0,kind:"audio"}]);
+      setMusicId(null);
     }catch(e){setError(message(e));}
   }
   async function chooseReference(){
@@ -196,7 +210,7 @@ export default function CreateVideo() {
     let projectId=id;
     try {
       if(!projectId){
-        if(!picked.length)throw new Error(t("needMedia"));
+        if(!picked.some(p=>p.kind!=="audio"))throw new Error(t("needMedia"));
         if(mode==="basic"&&!picked.some(x=>x.kind==="video"))throw new Error(t("needVideo"));
         const p=await projectsApi.create({title:t("draft")+" "+new Date().toLocaleDateString(),content_type:"vlog",creation_mode:"create_for_me",prompt:brief.trim()||undefined});
         projectId=p.id;setId(p.id);
@@ -206,7 +220,9 @@ export default function CreateVideo() {
       for(const asset of pending){
         await assetsApi.confirm(asset.id).catch(()=>null);
       }
+      let selectedMusicId=musicId;
       for(const file of picked){
+        if(file.kind==="audio"&&mode!=="ai")continue;
         setUploadProgress(0);
         const prepared=await prepareMedia(file);
         const key=projectId+":"+file.uri+":"+prepared.size;
@@ -215,6 +231,7 @@ export default function CreateVideo() {
           const recovered=await assetsApi.confirm(ticket.asset_id).catch(()=>null);
           if(recovered?.upload_status==="uploaded"){
             uploadTickets.current.delete(key);
+            if(file.kind==="audio"){selectedMusicId=recovered.id;setMusicId(recovered.id);}
             setPicked(old=>old.filter(x=>x.uri!==file.uri));
             continue;
           }
@@ -230,7 +247,8 @@ export default function CreateVideo() {
           ticket=await assetsApi.presign({filename:file.name,mime_type:file.mime,kind:file.kind,size_bytes:prepared.size,project_id:projectId,resume_md5:prepared.resumeMD5});
           uploadTickets.current.set(key,ticket);
         }
-        await uploadAndConfirm(prepared,ticket,setUploadProgress);
+        const uploaded=await uploadAndConfirm(prepared,ticket,setUploadProgress);
+        if(file.kind==="audio"){selectedMusicId=uploaded.id;setMusicId(uploaded.id);}
         uploadTickets.current.delete(key);
         setPicked(old=>old.filter(x=>x.uri!==file.uri));
       }
@@ -247,6 +265,7 @@ export default function CreateVideo() {
       const visuals=list.filter(a=>a.purpose!=="reference"&&(a.kind==="video"||a.kind==="image")&&a.processing_status==="ready");
       if(mode==="basic"&&!videos.length)throw new Error(t("needVideo"));
       if(!visuals.length)throw new Error(t("needMedia"));
+      if(mode==="ai"&&selectedMusicId&&!list.some(a=>a.id===selectedMusicId&&a.kind==="audio"&&a.purpose!=="reference"&&a.upload_status==="uploaded"&&a.processing_status==="ready"&&!a.media_metadata?.generated_voiceover))throw new Error(t("musicUnavailable"));
       if(list.some(a=>a.purpose!=="reference"&&a.upload_status==="uploaded"&&a.processing_status!=="ready"&&(a.kind==="video"||a.kind==="image")))throw new Error("One or more media files could not be processed. Open advanced tools to remove failed files and retry.");
       let s=await projectStateApi.get(projectId);
       const target=selectedSequenceId??s.active_sequence_id;
@@ -268,7 +287,7 @@ export default function CreateVideo() {
           if(existing?.status!=="completed"){const job=await intelligenceApi.analyze(a.id);await waitJob(job.job_id);}
         }
         setPhase("plan");
-        const request={reference_asset_id:selectedReferenceId??undefined,objective:brief.trim()||undefined,locale:locale??undefined,director_mode:visuals.length>2?"multi_asset" as const:"standard" as const,target_duration_sec:45,max_clips:12,include_captions:true,remove_dead_air:true,smart_reframe:true,music_ducking:true};
+        const request={reference_asset_id:selectedReferenceId??undefined,music_asset_id:selectedMusicId??undefined,objective:brief.trim()||undefined,locale:locale??undefined,director_mode:visuals.length>2?"multi_asset" as const:"standard" as const,target_duration_sec:45,max_clips:12,include_captions:true,remove_dead_air:true,smart_reframe:true,music_ducking:true};
         try{
           const plan=await aiPlansApi.create(projectId,request);
           // The user's Create action authorizes initial draft only. Never replace an existing timeline.
@@ -414,8 +433,19 @@ export default function CreateVideo() {
       {!hasEdit&&<>
         <Button testID="create-media-picker" label={t("add")} variant="secondary" disabled={busy} onPress={choose}/>
         <Button testID="create-file-picker" label={t("files")} variant="secondary" disabled={busy} onPress={chooseFiles}/>
-        {picked.map((p,i)=><View key={p.uri+i} style={{flexDirection:"row",gap:12,alignItems:"center"}}><Text style={{flex:1,color:colors.textHigh}} numberOfLines={1}>{i+1}. {p.name}</Text><Pressable disabled={busy} onPress={()=>setPicked(old=>old.filter((_,index)=>index!==i))}><Text style={{color:colors.aiAccent}}>{t("remove")}</Text></Pressable></View>)}
-        {assets.filter(a=>a.purpose!=="reference").map(a=><View key={a.id} style={{flexDirection:"row",alignItems:"center",gap:12}}><Text style={{flex:1,color:colors.textMedium}}>{a.processing_status==="ready"?"✓":"·"} {a.filename}</Text>{!protectedAssets.has(a.id)&&<Pressable disabled={busy} onPress={async()=>{try{await assetsApi.remove(a.id);setAssets(old=>old.filter(x=>x.id!==a.id));}catch(e){setError(message(e));}}}><Text style={{color:colors.aiAccent}}>{t("remove")}</Text></Pressable>}</View>)}
+        {picked.filter(p=>p.kind!=="audio").map((p,i)=><View key={p.uri+i} style={{flexDirection:"row",gap:12,alignItems:"center"}}><Text style={{flex:1,color:colors.textHigh}} numberOfLines={1}>{i+1}. {p.name}</Text><Pressable disabled={busy} onPress={()=>setPicked(old=>old.filter(x=>x!==p))}><Text style={{color:colors.aiAccent}}>{t("remove")}</Text></Pressable></View>)}
+        {assets.filter(a=>a.purpose!=="reference"&&a.kind!=="audio").map(a=><View key={a.id} style={{flexDirection:"row",alignItems:"center",gap:12}}><Text style={{flex:1,color:colors.textMedium}}>{a.processing_status==="ready"?"✓":"·"} {a.filename}</Text>{!protectedAssets.has(a.id)&&<Pressable disabled={busy} onPress={async()=>{try{await assetsApi.remove(a.id);setAssets(old=>old.filter(x=>x.id!==a.id));}catch(e){setError(message(e));}}}><Text style={{color:colors.aiAccent}}>{t("remove")}</Text></Pressable>}</View>)}
+        <View style={{backgroundColor:colors.surface1,padding:14,borderRadius:14,gap:10}}>
+          <Text style={[typography.bodyMed,{color:colors.textHigh}]}>{t("musicTitle")}</Text>
+          <Text style={{color:colors.textMedium}}>{t("musicHelp")}</Text>
+          <Button testID="music-picker" label={t("musicChoose")} variant="secondary" disabled={busy} onPress={chooseMusic}/>
+          {picked.filter(p=>p.kind==="audio").map(p=><Text key={p.uri} style={{color:colors.textHigh}} numberOfLines={1}>● {p.name}</Text>)}
+          {assets.filter(a=>a.kind==="audio"&&a.purpose!=="reference"&&a.upload_status==="uploaded"&&!a.media_metadata?.generated_voiceover).map(a=>
+            <Pressable key={a.id} accessibilityRole="radio" accessibilityState={{checked:musicId===a.id}} disabled={busy} onPress={()=>{setMusicId(a.id);setPicked(old=>old.filter(p=>p.kind!=="audio"));}}>
+              <Text style={{color:colors.textHigh}}>{musicId===a.id?"●":"○"} {a.filename}</Text>
+            </Pressable>)}
+          {(musicId||picked.some(p=>p.kind==="audio"))&&<Button label={t("musicClear")} variant="secondary" disabled={busy} onPress={()=>{setMusicId(null);setPicked(old=>old.filter(p=>p.kind!=="audio"));}}/>}
+        </View>
         <View style={{backgroundColor:colors.surface1,padding:14,borderRadius:14,gap:10}}>
           <Text style={[typography.bodyMed,{color:colors.textHigh}]}>{t("referenceTitle")}</Text>
           <Text style={{color:colors.textMedium}}>{t("referenceHelp")}</Text>
