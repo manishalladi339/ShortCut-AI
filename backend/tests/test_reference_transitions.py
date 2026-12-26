@@ -73,3 +73,40 @@ def test_reference_boundary_fade_does_not_conflict_with_existing_broll():
     apply_boundary_fades(ops,{"opening_fade_sec":1,"closing_fade_sec":1},1000)
     assert ops[0]==before[0] and ops[2]==before[2]
     assert ops[1]["payload"]["transition_out"]=={"kind":"fade","duration":750}
+
+
+def test_internal_dip_measurement_requires_two_real_texture_ramps():
+    from services.reference_transitions import measure_internal_dips
+    rng=np.random.default_rng(48)
+    a=rng.uniform(70,210,(36,64))
+    b=rng.uniform(70,210,(36,64))
+    frames=np.array([(a if i<36 else b)*min(1,abs(i-36)/10) for i in range(72)],dtype=np.uint8)
+    dips=measure_internal_dips(frames,6)
+    assert len(dips)==1 and abs(dips[0]["position"]-.5)<.04
+    assert .5<dips[0]["out_sec"]<1.2 and .5<dips[0]["in_sec"]<1.2
+    hard_cut=np.array([a if i<36 else np.zeros_like(a) if i==36 else b for i in range(72)],dtype=np.uint8)
+    assert measure_internal_dips(hard_cut,6)==[]
+
+
+def test_internal_dip_pair_is_bounded_visual_only_and_independently_verified():
+    ops=[{"operation":"add_clip","payload":{"timeline_start":i*5000,"duration":5000,
+          "source_start":0,"source_duration":5000,"asset_id":str(i),"volume":1.}} for i in range(2)]
+    before=copy.deepcopy(ops)
+    profile={"internal_dips":[{"position":.5,"out_sec":.8,"in_sec":.6}]}
+    apply_boundary_fades(ops,profile,1000)
+    a,b=[o["payload"] for o in ops]
+    assert a["transition_out"]=={"kind":"fade","duration":750}
+    assert b["transition_in"]=={"kind":"fade","duration":600}
+    assert a["metadata"]["reference_visual_only_fade_out"] and b["metadata"]["reference_visual_only_fade_in"]
+    for i in range(2):
+        assert all(ops[i]["payload"][k]==v for k,v in before[i]["payload"].items())
+    body=CreateAIEditPlanRequest(reference_asset_id="owned",reference_transitions=True,target_duration_sec=10)
+    assert inspect_requirements(operations=ops,body=body,ticks_per_second=1000)["status"]=="passed"
+    assert inspect_requirements(operations=ops,body=body.model_copy(update={"reference_transitions":False}),ticks_per_second=1000)["status"]=="failed"
+    broken=copy.deepcopy(ops)
+    broken[1]["payload"]["metadata"].pop("reference_internal_dip_in")
+    assert inspect_requirements(operations=broken,body=body,ticks_per_second=1000)["status"]=="failed"
+    blocked=copy.deepcopy(before)+[{"operation":"add_broll_overlay","payload":{"timeline_start":4500,"duration":1000}}]
+    original=copy.deepcopy(blocked)
+    apply_boundary_fades(blocked,profile,1000)
+    assert blocked==original
