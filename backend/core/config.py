@@ -150,6 +150,7 @@ class Settings:
     NARRATION_ALIGNMENT_LOCAL_FILES_ONLY: bool = os.environ.get("NARRATION_ALIGNMENT_LOCAL_FILES_ONLY", "false").lower() == "true"
     VOICE_ISOLATION_ENABLED: bool = os.environ.get("VOICE_ISOLATION_ENABLED", "false").lower() == "true"
     VOICE_ISOLATION_MODEL_REPO: str = os.environ.get("VOICE_ISOLATION_MODEL_REPO", "")
+    VOICE_ISOLATION_MODEL_SHA256: str = os.environ.get("VOICE_ISOLATION_MODEL_SHA256", "")
     VOICE_ISOLATION_TIMEOUT_SEC: int = int(os.environ.get("VOICE_ISOLATION_TIMEOUT_SEC", "120"))
     VOICEOVER_ENABLED: bool = os.environ.get("VOICEOVER_ENABLED", "false").lower() == "true"
     VOICEOVER_MODEL: str = os.environ.get("VOICEOVER_MODEL", "gpt-realtime-2.1-mini")
