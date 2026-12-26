@@ -259,7 +259,7 @@ def dense_reframe(record,asset,start,end,target_width,target_height):
                 "confidence":min(x[2] for x in observations),"observation_index":None,
                 "observation_time":observations[0][0],"identity_claimed":False,
                 "tracking_frame_count":len(boxes),"tracking_fps":FPS}
-    except (ImportError,ValueError,TypeError,KeyError,RuntimeError,OSError,subprocess.SubprocessError,cv2.error if 'cv2' in locals() else RuntimeError):
+    except Exception:
         return None
 
 
@@ -272,6 +272,10 @@ async def refine_subject_reframe(record,asset,start,end,target_width,target_heig
         dense=None
     if dense:
         return dense
-    return build_reframe_suggestion(record=record,start=start,end=end,
+    fallback=build_reframe_suggestion(record=record,start=start,end=end,
         source_width=asset.get("width"),source_height=asset.get("height"),
         target_width=target_width,target_height=target_height)
+    # If a real moving shot could not be tracked, avoid a one-anchor crop.
+    if asset.get("storage_key") and end-start>2 and fallback and len(fallback["transform"].get("keyframes") or [])<2:
+        return None
+    return fallback
