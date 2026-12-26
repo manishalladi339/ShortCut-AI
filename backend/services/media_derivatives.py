@@ -9,6 +9,7 @@ from typing import Any
 from core.config import settings
 from services.storage import StorageBackend
 from services.media_probe import probe
+from services.video_color import sdr_analysis_filter, SDR_ENCODER_TAGS
 
 
 class MediaDerivativeError(RuntimeError):
@@ -46,6 +47,9 @@ def generate(
         raise MediaDerivativeError("The selected visual file contains no video/image stream.")
     if asset["kind"] == "audio" and not metadata.get("audio_codec"):
         raise MediaDerivativeError("The selected audio file contains no audio stream.")
+    normalization=sdr_analysis_filter(metadata) if asset["kind"]=="video" else ""
+    prefix=normalization+"," if normalization else ""
+    proxy_tags=list(SDR_ENCODER_TAGS) if normalization else []
     with TemporaryDirectory(prefix="shortcut-derivatives-") as tmp:
         root = Path(tmp)
         results: dict[str, Any] = {}
@@ -64,7 +68,7 @@ def generate(
                     "-frames:v",
                     "1",
                     "-vf",
-                    "scale=640:-2",
+                    prefix+"scale=640:-2",
                     str(thumb),
                 ]
             else:
@@ -76,7 +80,7 @@ def generate(
                     "-frames:v",
                     "1",
                     "-vf",
-                    "scale=640:-2",
+                    prefix+"scale=640:-2",
                     str(thumb),
                 ]
             _run(command, settings.MEDIA_DERIVATIVE_TIMEOUT_SEC)
@@ -84,7 +88,7 @@ def generate(
             # seeking. Retry at the beginning, not by declaring valid media bad.
             if not thumb.is_file() and asset["kind"] == "video":
                 _run([settings.FFMPEG_PATH, "-y", "-i", str(source_path),
-                      "-frames:v", "1", "-vf", "scale=640:-2", str(thumb)],
+                      "-frames:v", "1", "-vf", prefix+"scale=640:-2", str(thumb)],
                      settings.MEDIA_DERIVATIVE_TIMEOUT_SEC)
             if not thumb.is_file():
                 raise MediaDerivativeError("No decodable thumbnail frame.")
@@ -101,13 +105,14 @@ def generate(
                     "-i",
                     str(source_path),
                     "-vf",
-                    "scale='min(1280,iw)':-2",
+                    prefix+"scale='min(1280,iw)':-2",
                     "-c:v",
                     "libx264",
                     "-preset",
                     "veryfast",
                     "-crf",
                     "25",
+                    *proxy_tags,
                     "-c:a",
                     "aac",
                     "-b:a",
