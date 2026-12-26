@@ -31,7 +31,7 @@ def optimize_music_start(cuts, onsets, *, start, duration, available):
     cuts=sorted(set(float(c) for c in cuts if math.isfinite(c) and .1<c<duration-.1))
     onsets=sorted(set(float(t) for t in onsets if math.isfinite(t) and 0<=t<=available))
     base["total_cuts"]=len(cuts)
-    if len(cuts)<2 or len(onsets)<4 or not estimate_beat_grid(onsets):
+    if not cuts or len(onsets)<4 or not estimate_beat_grid(onsets):
         return start,base
     lo=max(0.,start-MAX_SHIFT_SEC)
     hi=min(available-duration,start+MAX_SHIFT_SEC)
@@ -50,12 +50,12 @@ def optimize_music_start(cuts, onsets, *, start, duration, available):
             i=bisect_left(onsets,t)
             error=min((abs(onsets[j]-t) for j in (i-1,i) if 0<=j<len(onsets)),default=10.)
             errors.append(error)
-        matched=sum(e<=TOLERANCE_SEC for e in errors)
+        matched=count_distinct_onset_matches([offset+cut for cut in cuts],onsets,TOLERANCE_SEC)
         return matched,sum(min(e,.25) for e in errors)/len(errors)
     original_matches,original_error=score(start)
     chosen=min(offsets,key=lambda x:(-score(x)[0],score(x)[1],abs(x-start),x))
     matches,error=score(chosen)
-    if matches<max(2,math.ceil(.6*len(cuts))):
+    if matches<max(min(2,len(cuts)),math.ceil(.6*len(cuts))):
         base.update(status="weak_cut_alignment",matched_cuts=original_matches)
         return start,base
     if matches==original_matches and original_error-error<.015:
@@ -113,7 +113,8 @@ async def align_music(asset,operations,*,start_tick,duration_ticks,ticks_per_sec
                 pos=tick/ticks_per_second+cut
                 i=bisect_left(measured,pos)
                 errors.append(min((abs(measured[j]-pos) for j in (i-1,i) if 0<=j<len(measured)),default=10.))
-            report.update(status="measured_onset_alignment",matched_cuts=sum(e<=TOLERANCE_SEC for e in errors),
+            report.update(status="measured_onset_alignment",matched_cuts=count_distinct_onset_matches(
+                              [tick/ticks_per_second+cut for cut in cuts],measured,TOLERANCE_SEC),
                           total_cuts=len(cuts),tolerance_sec=TOLERANCE_SEC,
                           mean_capped_error_sec=round(sum(min(e,.25) for e in errors)/max(1,len(errors)),4))
     return tick,report
@@ -196,3 +197,21 @@ def retime_visual_cuts(operations, onsets, *, music_start_tick, duration_ticks, 
     return {**report,"status":"retimed_visual_cuts","matched_cuts":hits,
             "retimed_cuts":sum(a!=b for a,b in zip(original[1:-1],path[1:-1])),
             "max_cut_shift_sec":round(max(abs(a-b) for a,b in zip(original,path))/ticks_per_second,6)}
+
+
+def count_distinct_onset_matches(cuts,onsets,tolerance):
+    """Maximal chronological one-to-one matching of measured onset windows.
+
+    Greedily consuming the earliest eligible onset is optimal for ordered
+    equal-width time windows. A single transient cannot certify two cuts.
+    """
+    points=sorted(set(onsets))
+    cursor=0
+    matches=0
+    for cut in sorted(set(cuts)):
+        while cursor<len(points) and points[cursor]<cut-tolerance:
+            cursor+=1
+        if cursor<len(points) and points[cursor]<=cut+tolerance:
+            matches+=1
+            cursor+=1
+    return matches
