@@ -118,3 +118,39 @@ def test_ffmpeg_render_accepts_zoom_and_pan_keyframes(tmp_path):
     )
     text = probe.stdout.decode("utf-8").strip()
     assert text.startswith("320,180,")
+
+
+def test_repeated_source_materialized_only_once_and_rendered(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from services import render_executor
+    source = tmp_path / "source.mp4"
+    _test_video(source, 3.)
+    calls=[]
+    @contextmanager
+    def materialize(key, suffix=""):
+        calls.append(key)
+        yield source
+    monkeypatch.setattr(render_executor,"materialize",materialize)
+    clips=[RenderClip(clip_id=str(i),track_id="main",track_kind="video",track_index=0,
+                      asset_id="source",source_storage_key="same.mp4",timeline_start=i*1000,
+                      duration=1000,source_start=i*1000,source_duration=1000,
+                      playback_rate=1,volume=0,metadata={"_asset_kind":"video"})
+           for i in range(3)]
+    plan=RenderPlan(project_id="p",project_state_version=1,sequence_id="s",width=320,height=180,
+                    timebase_numerator=1000,timebase_denominator=1,duration_ticks=3000,clips=clips)
+    output=tmp_path/"three.mp4"
+    result=execute(plan,output)
+    assert output.stat().st_size>0
+    assert calls==["same.mp4"]
+    assert result["performance"]["unique_source_count"]==1
+    assert result["performance"]["input_count"]==3
+    assert result["performance"]["total_seconds"]>=result["performance"]["encode_seconds"]>=0
+
+
+def test_render_attempts_have_independent_storage_keys():
+    from workers.render_worker import attempt_storage_key
+    job={"user_id":"owner","project_id":"project"}
+    a=attempt_storage_key(job,"export")
+    b=attempt_storage_key(job,"export")
+    assert a!=b
+    assert all(k.startswith("users/owner/exports/project/export/") and k.endswith(".mp4") for k in (a,b))

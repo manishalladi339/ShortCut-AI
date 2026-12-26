@@ -20,6 +20,7 @@ from __future__ import annotations
 import math
 import shutil
 import subprocess
+from time import perf_counter
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -337,7 +338,8 @@ def _escape_filter_path(path: Path) -> str:
 
 
 def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> dict:
-    """Render a deterministic timeline to H.264/AAC MP4."""
+    """Render a deterministic timeline to H.264/HEVC and AAC MP4."""
+    started = perf_counter()
     visual_clips = [
         clip for clip in plan.clips if clip.track_kind in {"video", "overlay"}
     ]
@@ -384,10 +386,16 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
 
         clip_input_index: dict[str, int] = {}
         source_colors: dict[str, dict] = {}
+        source_paths: dict[str, Path] = {}
+        source_started = perf_counter()
         with ExitStack() as stack:
             for clip in plan.clips:
-                suffix = Path(clip.source_storage_key).suffix
-                source = stack.enter_context(materialize(clip.source_storage_key, suffix=suffix))
+                # Reuse one local copy per object; retain independent FFmpeg
+                # inputs so trimming and audio filters remain unchanged.
+                key = clip.source_storage_key
+                if key not in source_paths:
+                    source_paths[key] = stack.enter_context(materialize(key, suffix=Path(key).suffix))
+                source = source_paths[key]
                 if clip.track_kind in {"video", "overlay"} and clip.metadata.get("_asset_kind") != "image":
                     if clip.source_storage_key not in source_colors:
                         source_colors[clip.source_storage_key] = probe(source)
@@ -399,6 +407,7 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                 else:
                     command.extend(["-i", str(source)])
 
+            source_seconds = perf_counter() - source_started
             hdr_transfer = native_hdr_transfer(ordered_visuals, source_colors)
             native_hdr = hdr_transfer is not None
             frame_tags = (HLG_FRAME_TAGS if hdr_transfer == "arib-std-b67" else
@@ -713,8 +722,11 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                     str(composed),
                 ]
             )
+            encode_started = perf_counter()
             _run(command)
+            encode_seconds = perf_counter() - encode_started
 
+        master_started = perf_counter()
         pre_master = composed
         if settings.AUDIO_MASTERING_ENABLED:
             try:
@@ -744,4 +756,10 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
         "caption_count": len(plan.captions),
         "audio_cleanup_source_count": cleanup_count,
         "audio_mastering": audio_mastering,
+        "performance": {"unique_source_count": len(source_paths),
+                        "input_count": len(plan.clips),
+                        "source_prepare_seconds": round(source_seconds,3),
+                        "encode_seconds": round(encode_seconds,3),
+                        "audio_finish_seconds": round(perf_counter()-master_started,3),
+                        "total_seconds": round(perf_counter()-started,3)},
     }

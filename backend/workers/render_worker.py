@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import uuid
+from time import perf_counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -95,6 +97,12 @@ async def _complete_already_rendered(job: dict, export: dict) -> bool:
     return True
 
 
+def attempt_storage_key(job: dict, export_id: str) -> str:
+    # Each writer owns a unique object; a stale writer must never overwrite or
+    # delete the committed result of another worker.
+    return f"users/{job['user_id']}/exports/{job['project_id']}/{export_id}/{uuid.uuid4().hex}.mp4"
+
+
 async def process_one() -> bool:
     await _recover_stale_exports()
     job = await job_service.claim_next(
@@ -134,7 +142,7 @@ async def process_one() -> bool:
         with TemporaryDirectory(prefix="shortcut-export-") as tmp:
             output = Path(tmp) / "output.mp4"
             is_preview = export["preset"] == PREVIEW_PRESET
-            result = execute(plan, output, preview=is_preview)
+            result = await asyncio.to_thread(execute, plan, output, preview=is_preview)
             await _progress(job, 75)
 
             metadata = {**probe(output), "watermarked_preview": is_preview}
@@ -168,11 +176,9 @@ async def process_one() -> bool:
                 raise RuntimeError("render QC failed: output has no video stream")
 
             await _progress(job, 82)
-            qa_report = analyze_export(
-                output,
-                plan,
-                audio_mastering=audio_mastering,
-            )
+            qa_started = perf_counter()
+            qa_report = await asyncio.to_thread(analyze_export, output, plan, audio_mastering=audio_mastering)
+            result.setdefault("performance", {})["qa_seconds"] = round(perf_counter()-qa_started,3)
             if not is_preview and qa_report.get("status") == "failed":
                 raise RuntimeError("Final export failed quality checks; review and repair the draft before exporting.")
             await _progress(job, 90)
@@ -183,18 +189,11 @@ async def process_one() -> bool:
             ):
                 raise RuntimeError("render job lease expired before upload")
 
-            storage_key = (
-                f"users/{job['user_id']}/exports/{job['project_id']}/"
-                f"{export_id}.mp4"
-            )
-            # The key is deterministic, so a retry safely overwrites a partial/
-            # orphaned upload produced by a crashed previous attempt.
-            get_storage().upload_file(
-                storage_key,
-                output,
-                content_type="video/mp4",
-            )
+            storage_key = attempt_storage_key(job, export_id)
+            upload_started = perf_counter()
             uploaded_storage_key = storage_key
+            await asyncio.to_thread(get_storage().upload_file, storage_key, output, content_type="video/mp4")
+            result["performance"]["upload_seconds"] = round(perf_counter()-upload_started,3)
             # Fence completion after the potentially slow upload. If the lease
             # expired, this attempt must not commit export/job state.
             await _progress(job, 95)
@@ -205,7 +204,7 @@ async def process_one() -> bool:
             "export_id": export_id,
             "storage_key": storage_key,
             "duration_sec": duration_sec,
-            "render_metadata": metadata,
+            "render_metadata": {**metadata, "performance": result.get("performance", {})},
             "qa_status": qa_report.get("status"),
             "qa_report": qa_report,
             **result,
@@ -219,6 +218,11 @@ async def process_one() -> bool:
             lease_token=job["lease_token"],
         )
         if not owned:
+            # Explicitly rejected completion cannot have published this unique key.
+            try:
+                await asyncio.to_thread(get_storage().delete, storage_key)
+            except Exception:
+                logger.exception("Could not remove unpublished render object")
             logger.warning(
                 "render attempt %s lost ownership before completion; ignoring result",
                 job["id"],
@@ -236,7 +240,7 @@ async def process_one() -> bool:
                     "active": False,
                     "storage_key": storage_key,
                     "duration_sec": duration_sec,
-                    "render_metadata": metadata,
+                    "render_metadata": {**metadata, "performance": result.get("performance", {})},
                     "qa_status": qa_report.get("status"),
                     "qa_report": qa_report,
                     "updated_at": now,
@@ -246,10 +250,9 @@ async def process_one() -> bool:
         return True
 
     except Exception as exc:
-        if uploaded_storage_key and not await job_service.lease_active(
-            job["id"], lease_token=job.get("lease_token")
-        ):
-            get_storage().delete(uploaded_storage_key)
+        # A database/network exception may occur after succeed() committed.
+        # Do not delete an object whose publication outcome is uncertain.
+        # Unreferenced attempts need a separate lifecycle cleanup policy.
         final = int(job["attempt"]) >= int(job["max_attempts"])
         owned = await job_service.fail(
             job,

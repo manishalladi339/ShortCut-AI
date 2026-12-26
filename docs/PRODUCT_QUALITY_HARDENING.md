@@ -204,3 +204,14 @@ only through explicit user decisions, and never fabricate missing speech.
 - Fixture self-tests validate the contract, not the model. Real predictions
   must be collected separately with an approved API budget and representative
   media; subjective editorial review and native-speaker review remain required.
+
+## Eighteenth implementation batch
+- A render materializes each unique source only once, while retaining separate
+  FFmpeg inputs per clip. This removes repeated cloud downloads and duplicate
+  temporary source copies within one export; decoding is not yet deduplicated.
+- Record source preparation, encoding, audio finishing, QA and upload duration
+  in render performance metadata. No measured production speed-up claimed.
+- Each render attempt writes a unique object key. Rejected stale attempts can
+  delete only their own object; ambiguous completion failures retain the object
+  rather than risk deleting a published export. Old committed keys remain valid.
+  Unreferenced object lifecycle cleanup still needs a safe reconciliation policy.
