@@ -833,3 +833,22 @@ def test_direct_commands_never_ignore_negation_scope_or_compound_instructions():
         assert direct_edit_instruction(phrase,"en") is None
     assert direct_edit_instruction("మ్యూజిక్ తగ్గించండి కానీ మొదట్లో కాదు","te") is None
     assert direct_edit_instruction("Make captions smaller","te") is None
+
+
+def test_user_replacing_reference_fade_clears_only_that_sides_audio_override():
+    state=_state()
+    clip=state["sequences"][0]["tracks"][0]["clips"][0]
+    clip["metadata"].update(reference_visual_only_fade_in=True,reference_fade_in_sec=.5,
+                            reference_visual_only_fade_out=True,reference_fade_out_sec=.5)
+    clip["transition_in"]={"kind":"fade","duration":500}
+    clip["transition_out"]={"kind":"fade","duration":500}
+    op={"operation":"set_clip_transition","component":"story","payload":{
+        "sequence_id":"seq","track_id":"video","clip_id":"primary",
+        "transition_in":{"kind":"fade","duration":300}}}
+    updated=apply_constrained_operations(state=state,operations=[op])
+    after=updated["sequences"][0]["tracks"][0]["clips"][0]
+    assert after["transition_in"]["duration"]==300
+    assert "reference_visual_only_fade_in" not in after["metadata"]
+    assert "reference_fade_in_sec" not in after["metadata"]
+    assert after["metadata"]["reference_visual_only_fade_out"]
+    assert clip["metadata"]["reference_visual_only_fade_in"]
