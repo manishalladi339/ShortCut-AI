@@ -582,9 +582,17 @@ async def generate_repurpose_sequences(project,state,body,user_id):
         if body.reference_asset_id:
             profile=await load_reference_style(user_id,body.reference_asset_id)
             for seq in sequences:
-                ops=[{"operation":"add_clip","payload":clip} for track in seq["tracks"] for clip in track["clips"]]
-                ops.extend({"operation":"add_caption","payload":cue} for cue in seq["captions"])
+                # Style only the visual and speech-caption lanes; never grade audio.
+                ops = reel_operations(seq)
                 apply_reference_style({"operations":ops},profile,body.objective or "", allow_color=body.reference_color_grading)
+                for op in ops:
+                    payload=op["payload"]
+                    if op["operation"]=="add_caption":
+                        cue=next(c for c in seq["captions"] if c["id"]==payload["id"])
+                        cue["style"]=payload["style"]
+                    elif op["operation"]=="add_clip":
+                        track=next(t for t in seq["tracks"] if t["id"]==payload["track_id"])
+                        next(c for c in track["clips"] if c["id"]==payload["id"])["metadata"]=payload["metadata"]
         if not await db.assets.find_one({"id":asset["id"],"user_id":user_id,"project_id":project_id,
                                         "purpose":{"$ne":"reference"},"processing_status":"ready"},{"_id":1}):
             raise fail("The original source was removed during processing.",409)
