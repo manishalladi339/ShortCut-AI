@@ -124,7 +124,7 @@ Code trace: `backend/routers/ai_planner.py`, `backend/services/repurpose.py`, `s
 | 082 | Use the same best quote in all ten reels. | Repeated identical speech | No artificial duplication. | Temporal overlap and token Jaccard duplicate guard; semantic paraphrases can escape. | R |
 | 083 | Pick the strongest hooks from the ending as well as the start. | Long speech source | Search across duration. | Time-distributed shortlist, alternative endings retained within cap. | C |
 | 084 | Make five reels from these two podcasts together. | Two ready videos | Explain one-source batch limit. | Asset count check rejects. | R |
-| 085 | Make five separate reels from a silent cooking video. | No intelligible speech | Visual-first batch repurposing. | Current batch speech-led; procedural/silent mode rejected. | G |
+| 085 | Make five separate reels from a silent cooking video. | No intelligible speech | Visual-first batch repurposing. | Visual-first batch selection uses distinct observed chronological passages and skips silence removal; up to requested count if enough evidence, with no fake captions. Complete recipe coverage not guaranteed. | M |
 | 086 | Make five reels and translate subtitles to Hindi, keep original voice. | One analyzed speech source | Hindi phrase subtitles for each sequence. | translate_sequences preserves cue timing; model quality unmeasured. | M |
 | 087 | Make five reels with a new English AI voiceover. | One source | Narrated reels. | Batch voiceover not supported. | G |
 | 088 | Make five reels, add titles and background music to each. | One source | Individual generated titles and music. | Batch generated overlays/music rejected. | G |
@@ -187,7 +187,7 @@ Code trace: `backend/services/preview_policy.py`, `backend/routers/render.py`, `
 
 ## Results summary
 
-130 scenarios: 34 code-supported, 41 model/device-dependent, 39 safe boundary/clarification, 16 gaps. These are classifications, not empirical pass counts. The release gate is **not met**. In particular do not label all prompts as passed: no actual model predictions were collected. 
+130 scenarios: 34 code-supported, 42 model/device-dependent, 39 safe boundary/clarification, 15 gaps. These are classifications, not empirical pass counts. The release gate is **not met**. In particular do not label all prompts as passed: no actual model predictions were collected. 
 
 ### Remaining blockers to the stated vision
 
@@ -220,3 +220,5 @@ Audit follow-up: independent alternate-draft creation is implemented as a review
 Audit follow-up: immediate durable redo and explicit English redo-review command implemented, one row moves to C pending regression and client verification. Arbitrary history navigation is not implied.
 
 Audit follow-up: explicit no-omissions mode implemented, one row moves to M subject to correct interpretation and regression verification. Shortened recipe completeness remains an unsolved quality problem.
+
+Audit follow-up: visual-first batch mode supports sufficiently grounded distinct passages from silent or procedural footage. One row moves to M pending regression and real editorial evaluation; full recipe completeness is not guaranteed.

@@ -122,7 +122,7 @@ async def interpret_creation(body: CreateAIEditPlanRequest, context: list[dict])
         "music, clipping or strong echo. Ask for clarification if those unsupported requirements are essential. "
         "story_strategy (process for clearly sequential cooking recipes, tutorials, demonstrations, "
         "or other procedures where source order and silent actions matter; speech for spoken highlights; "
-        "auto otherwise). Use supplied observed media evidence and the request; do not invent steps. "
+        "auto otherwise). For separate visual/procedural reels, select distinct chronological passages, never promise each fragment contains a complete recipe. If the creator requires every reel to show the whole process, ask for clarification rather than repeating footage. Use supplied observed media evidence and the request; do not invent steps. "
         "clarification (one short question in the user's language only if an important ambiguity or unsupported "
         "explicit requirement prevents a faithful edit; otherwise null). For vague requests such as 'make it good', "
         "choose reasonable creative defaults and do not ask needless questions. Do not promise virality, "

@@ -147,3 +147,33 @@ def test_reel_length_gate_includes_exact_supported_endpoints():
     body=CreateAIEditPlanRequest(remove_dead_air=False)
     rows=[{"id":str(n),"start":0,"end":n,"segments":[]} for n in (14.999,15,60,60.001)]
     assert [r["id"] for r in eligible_reel_windows(rows,{},body)]==["15","60"]
+
+
+def test_visual_first_repurposing_keeps_distinct_observed_passages_without_fake_captions():
+    from services.repurpose import visual_candidate_windows, eligible_reel_windows
+    record={"id":"visual","silences":[{"start":1,"end":119}],"visual_observations":[
+        {"time":2,"description":"Onions peeled"},{"time":12,"description":"Diced onion pieces"},
+        {"time":32,"description":"Tomatoes sliced"},{"time":42,"description":"Tomato puree"},
+        {"time":62,"description":"Oil heated in pan"},{"time":72,"description":"Spices frying"},
+        {"time":92,"description":"Rice placed in bowl"},{"time":102,"description":"Finished plated meal"}],
+        "scenes":[{"start":t} for t in (0,30,60,90)]}
+    body=CreateAIEditPlanRequest(reel_count=4,target_duration_sec=20,story_strategy="process",smart_reframe=False)
+    windows=eligible_reel_windows(visual_candidate_windows(record,20,120),record,body)
+    rows=select_distinct(windows,{w["id"]:.9 for w in windows},4,min_model_score=.5)
+    assert len(rows)==4
+    for i,row in enumerate(rows,1):
+        seq=create_sequence(row,{"id":"source"},record,i,4,body)
+        assert seq["captions"]==[] and seq["metadata"]["evidence_type"]=="visual"
+        assert len(seq["tracks"][0]["clips"])==1
+        clip=seq["tracks"][0]["clips"][0]
+        assert 15000<=clip["duration"]<=60000
+        assert clip["source_start"]==round(row["start"]*1000)
+        assert not clip["metadata"]["speech_source"]
+    assert all(a["end"]<=b["start"] for a,b in zip(sorted(rows,key=lambda r:r["start"]),sorted(rows,key=lambda r:r["start"])[1:]))
+
+
+def test_visual_repurposing_refuses_sparse_or_repeated_evidence():
+    from services.repurpose import visual_candidate_windows
+    assert visual_candidate_windows({"visual_observations":[{"time":5,"description":"One action"}]},20,60)==[]
+    assert visual_candidate_windows({"visual_observations":[{"time":5,"description":"Same"},
+        {"time":15,"description":"Same"}]},20,60)==[]

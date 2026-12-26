@@ -323,3 +323,6 @@ only through explicit user decisions, and never fabricate missing speech.
 
 ## Thirty-fourth implementation batch
 - Explicit no-omissions mode preserves complete ready visual sources in import order with measured source timing and optional measured captions. No internal trimming, dead-air removal, inferred action omission or automatic crop. It refuses missing source analysis, unsupported duration or conflict with explicit shorter duration; no claim to recognize all procedural actions while shortening. Images use a four-second hold.
+
+## Thirty-fifth implementation batch
+- Visual-first batch repurposing selects bounded, distinct chronological source passages using multiple sampled observations; it never removes silent visual actions just because audio is silent. Visual evidence is labeled distinctly from transcript evidence in ranking. Sparse/repeated observations reject, no invented captions. Actual duration and exact cut constraints checked before ranking. Complete recipe coverage in each short reel is not guaranteed.

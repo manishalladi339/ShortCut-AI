@@ -14,3 +14,7 @@ Upload one original video and request, in a supported conversational language, e
 - Local beta storage now streams incoming uploads into a temporary file with a size cap and atomically publishes completed objects. Interrupted or rejected uploads do not overwrite existing files. Local media worker copies use bounded-memory file copying. Native client upload memory use and actual long-file performance still require device testing.
 
 - When the highest-ranked window blocks adjacent valid highlights, a bounded temporal fallback attempts to recover more distinct reels. If the requested count cannot be reached, the response remains honest and returns fewer without overlapping or duplicating footage.
+
+### Visual-first follow-up
+
+Silent or explicitly procedural long-video requests can now shortlist distinct contiguous 15–60 second visual passages using at least two different observed descriptions and temporal coverage. No synthetic captions are generated for silent footage; silence removal is skipped for visual passages. Sparse evidence returns fewer or no reels. This is not proof of complete recipe coverage in each reel. Model ranking of real visual passages and rendered outputs remain unverified live.
