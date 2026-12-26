@@ -407,6 +407,8 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                 # Start with a tagged 10-bit canvas and keep YUV data in its
                 # original HLG transfer/matrix through composition.
                 command[5] += f",format=yuv420p10le,{frame_tags}"
+            else:
+                command[5] += f",format=yuv420p,{frame_tags}"
             filters: list[str] = []
             current_video = "0:v"
 
@@ -445,7 +447,20 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
 
                 from services.reference_style import COLOR_FILTERS
                 grade = COLOR_FILTERS.get(str(clip.metadata.get("reference_color_grade", "natural")))
-                hdr_filter = "" if native_hlg else hdr_to_sdr_filter(source_colors.get(clip.source_storage_key, {}))
+                source_color = source_colors.get(clip.source_storage_key, {})
+                hdr_filter = "" if native_hlg else hdr_to_sdr_filter(source_color)
+                # Keep already compatible video in YUV. An unnecessary RGB
+                # round trip can change luma/chroma, especially across FFmpeg
+                # builds. Use RGBA only when the input/effect needs it.
+                direct_yuv = native_hlg or (
+                    not grade and abs(rotation) <= 0.000001 and opacity == 1
+                    and (bool(hdr_filter) or (
+                        source_color.get("color_space") == "bt709"
+                        and source_color.get("color_transfer") == "bt709"
+                        and source_color.get("color_primaries") == "bt709"
+                        and source_color.get("color_range") == "tv"
+                    ))
+                )
                 visual_filter = (
                     f"[{source_label}]"
                     f"trim=start={source_start:.6f}:duration={source_duration:.6f},"
@@ -455,7 +470,7 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                     + (grade + "," if grade else "")
                     + f"scale={plan.width}:{plan.height}:force_original_aspect_ratio=decrease,"
                     f"scale=w='iw*({scale_expr})':h='ih*({scale_expr})':eval=frame,"
-                    + ("format=yuva420p10le," if native_hlg else "format=rgba,")
+                    + ("format=yuva420p10le," if native_hlg else "format=yuva420p," if direct_yuv else "format=rgba,")
                 )
                 if abs(rotation) > 0.000001:
                     visual_filter += (
@@ -483,7 +498,7 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                         f"d={fade_out:.6f}:alpha=1,"
                     )
                 visual_filter += (
-                    ("" if native_hlg else
+                    ("" if direct_yuv else
                      f"colorchannelmixer=aa={opacity:.8f},"
                      "scale=out_color_matrix=bt709:out_range=tv,format=yuva420p,")
                     + f"setpts=PTS+{timeline_start:.6f}/TB"

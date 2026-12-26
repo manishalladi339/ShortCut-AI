@@ -174,7 +174,7 @@ async def rank_windows(candidates, objective):
     return scores
 
 
-def select_distinct(candidates, scores, count):
+def select_distinct(candidates, scores, count, *, min_model_score=0.0):
     def combined(row):
         return .75*scores.get(row["id"],row["score"])+.25*row["score"]
 
@@ -193,7 +193,21 @@ def select_distinct(candidates, scores, count):
                 break
         return result
 
-    ranked=sorted(candidates,key=lambda c:(-combined(c),c["start"]))
+    # Remove repeated messages at distinct source times before optimizing
+    # intervals. Do not sacrifice the better version of a repeated message
+    # merely to inflate reel count; overlapping variants remain alternatives.
+    ranked=[]
+    for row in sorted(candidates,key=lambda c:(-combined(c),c["start"])):
+        if scores and scores.get(row["id"],0.0)<min_model_score:
+            continue
+        tokens=words(row["text"])
+        if any(
+            (row["end"]<=old["start"] or old["end"]<=row["start"])
+            and len(tokens & words(old["text"]))/max(1,len(tokens | words(old["text"])))>.68
+            for old in ranked
+        ):
+            continue
+        ranked.append(row)
     result=choose(ranked)
     if len(result)<count:
         # A high-scoring window may block two adjacent, valid highlights.
@@ -201,8 +215,8 @@ def select_distinct(candidates, scores, count):
         # Keep the quality-first selection unless an alternative yields more
         # distinct reels; never relax source overlap or text deduplication.
         alternatives=[
-            choose(sorted(candidates,key=lambda c:(c["end"],-combined(c),c["start"]))),
-            choose(sorted(candidates,key=lambda c:(-c["start"],-combined(c),c["end"]))),
+            choose(sorted(ranked,key=lambda c:(c["end"],-combined(c),c["start"]))),
+            choose(sorted(ranked,key=lambda c:(-c["start"],-combined(c),c["end"]))),
         ]
         result=max([result,*alternatives],key=lambda rows:(len(rows),sum(combined(r) for r in rows)))
     return sorted(result,key=lambda c:(-combined(c),c["start"]))
@@ -276,6 +290,8 @@ async def translate_sequences(sequences,body,user_id,project_id):
 async def generate_repurpose_sequences(project,state,body,user_id):
     if not 2<=body.reel_count<=MAX_REPURPOSE_REELS or not 15<=body.target_duration_sec<=60:
         raise fail(f"Request 2–{MAX_REPURPOSE_REELS} reels, each approximately 15–60 seconds.")
+    if body.story_strategy == "process":
+        raise fail("Procedural multi-reel editing is not supported yet. Create one chronological process edit, or request separate spoken highlights.")
     prefs=body.output_languages
     if prefs.voiceover_language or prefs.overlay_request or prefs.original_audio!="preserve" or prefs.caption_source=="narration" or prefs.caption_granularity=="word" or body.music_asset_id:
         raise fail("Batch repurposing currently preserves original speech with optional translated phrase captions. Narration, generated overlays and added music are not yet supported in batch mode.")
@@ -315,7 +331,9 @@ async def generate_repurpose_sequences(project,state,body,user_id):
             scores=await rank_windows(windows,body.objective or "Select compelling standalone highlights")
         except (httpx.HTTPError,ValueError,TypeError,KeyError,IndexError) as exc:
             raise fail("AI hook ranking did not complete. Source analysis is saved; retry.",503) from exc
-        selected=select_distinct(windows,scores,body.reel_count)
+        # A preliminary editorial floor, not a calibrated prediction of
+        # virality. Return fewer reels rather than knowingly weak windows.
+        selected=select_distinct(windows,scores,body.reel_count,min_model_score=.5)
         if not selected:
             raise fail("No distinct highlights met the requested length.")
         sequences=[create_sequence(row,asset,record,index+1,body.reel_count,body) for index,row in enumerate(selected)]

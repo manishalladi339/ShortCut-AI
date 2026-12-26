@@ -49,3 +49,14 @@ only through explicit user decisions, and never fabricate missing speech.
   actions are not inadvertently deleted.
 - Conversational revisions use bounded persisted history per user and sequence,
   including after reopening the project. This is not full persistent chat UI.
+
+## Fourth implementation batch (CI-driven fixes)
+- Keep compatible SDR sources in YUV through compositing rather than forcing
+  an RGB conversion; explicitly tag the SDR canvas. The decoded color test
+  remains unchanged and must pass on the actual CI FFmpeg build.
+- Pre-deduplicate nonoverlapping repeated messages before interval selection;
+  retain the better rendition. Live ranking uses a provisional 0.5 model-score
+  floor; fewer qualified reels is better than knowingly weak filler. Calibrate
+  this threshold against human-reviewed source footage before beta.
+- Reject unsupported procedural multi-reel requests instead of silently using
+  a speech-only mode.

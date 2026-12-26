@@ -93,3 +93,13 @@ def test_repurpose_uses_shared_speech_captions_and_silence_removal():
     assert sum(c["duration"] for c in clips) < 12000
     assert " ".join(c["text"] for c in seq["captions"]) == "First point. Second point."
     assert seq["captions"][1]["start"] < 8000
+
+
+
+def test_selection_prefers_best_repeated_message_and_respects_editorial_floor():
+    rows=[{"id":"best","start":0,"end":30,"text":"one clear explanation about an important subject","score":.8},
+          {"id":"repeat","start":40,"end":70,"text":"one clear explanation about an important subject","score":.8},
+          {"id":"weak","start":75,"end":105,"text":"another unrelated incomplete fragment","score":.9}]
+    scores={"best":.85,"repeat":.7,"weak":.3}
+    result=select_distinct(rows,scores,10,min_model_score=.5)
+    assert [r["id"] for r in result] == ["best"]
