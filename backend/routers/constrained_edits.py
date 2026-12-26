@@ -86,6 +86,9 @@ async def create_constrained_edit(
             with project_ai_scope(user["id"], project_id):
                 instruction, localized_interpretation = await interpret_edit(body.instruction, body.locale, context=context)
         language_cache = {}
+        if parse_voiceover_command(instruction):
+            await enforce_rate_limit(scope="ai.narration_revision",key=user["id"],
+                limit=settings.AI_PLAN_RATE_LIMIT,window_seconds=settings.EXPENSIVE_ACTION_RATE_WINDOW_SEC)
         with project_ai_scope(user["id"], project_id):
             narration_proposal = await build_voiceover_revision(
                 project_id=project_id,user_id=user["id"],state=state,instruction=instruction,
