@@ -135,3 +135,14 @@ def color_policy(source_colors,native_transfer):
             "tagged_sdr_normalized_count":sum(bool(sdr_to_bt709_filter(v)) for v in values),
             "unknown_color_tags_count":sum(any(v.get(k) in {None,"unknown","unspecified"} for k in
                 ("color_primaries","color_transfer","color_space","color_range")) for v in values)}
+
+
+UNSUPPORTED_DOLBY_MESSAGE = ("This Dolby Vision video has no supported base layer. "
+    "Choose a standard SDR, HLG or HDR10 copy before editing. The original file is unchanged.")
+
+
+def source_color_error(kind, metadata):
+    """Reject only known unsupported Dolby Vision, not ordinary untagged footage."""
+    if kind=="video" and not dolby_base_compatible(metadata or {}):
+        return UNSUPPORTED_DOLBY_MESSAGE
+    return None
