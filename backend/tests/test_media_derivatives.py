@@ -31,7 +31,7 @@ def test_video_derivatives_respect_actual_streams(tmp_path,with_audio,duration):
 def test_audio_only_file_cannot_be_ingested_as_video(tmp_path):
     source=tmp_path/"audio.wav"
     subprocess.run(["ffmpeg","-v","error","-y","-f","lavfi","-i",
-                    "sine=frequency=440:duration=.5",str(source)],check=True,capture_output=True)
+                    "sine=frequency=440:duration=0.5",str(source)],check=True,capture_output=True)
     with pytest.raises(MediaDerivativeError,match="no video/image stream"):
         generate(source_path=source,asset={"id":"invalid","user_id":"derivative-tests","kind":"video"},
                  storage=get_storage(),metadata=probe(source))
