@@ -29,3 +29,20 @@ def test_apply_plan_accepts_reviewed_operation_ids():
 def test_ai_plan_smart_reframe_is_on_by_default_and_can_be_disabled():
     assert CreateAIEditPlanRequest().smart_reframe is True
     assert CreateAIEditPlanRequest(smart_reframe=False).smart_reframe is False
+
+
+def test_initial_compliance_notes_are_isolated_and_removed_for_partial_review():
+    from services.apply_ai_plan import persist_initial_compliance
+    other={"status":"warnings","issues":[{"code":"old","severity":"warning","message":"Old note"}]}
+    state={"sequences":[{"id":"a","metadata":{"repurpose":True}},
+                        {"id":"b","metadata":{"instruction_compliance":other}}]}
+    report={"status":"warnings","actual_duration_sec":10,"issues":[
+        {"code":"intent.music_alignment","severity":"warning","message":"No reliable beats"}]}
+    plan={"evaluation":{"instruction_compliance":report}}
+    persist_initial_compliance(state,plan,{("a","video")},[])
+    assert state["sequences"][0]["metadata"]["instruction_compliance"]==report
+    assert state["sequences"][0]["metadata"]["instruction_compliance"] is not report
+    assert state["sequences"][1]["metadata"]["instruction_compliance"]==other
+    persist_initial_compliance(state,plan,{("a","video")},["optional-music"])
+    assert state["sequences"][0]["metadata"]=={"repurpose":True}
+    assert state["sequences"][1]["metadata"]["instruction_compliance"]==other
