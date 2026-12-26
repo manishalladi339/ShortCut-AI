@@ -48,6 +48,9 @@ services:
       NARRATION_ALIGNMENT_CPU_THREADS: ${NARRATION_ALIGNMENT_CPU_THREADS:-4}
       NARRATION_ALIGNMENT_LOCAL_FILES_ONLY: ${NARRATION_ALIGNMENT_LOCAL_FILES_ONLY:-false}
       HF_HOME: /data/model-cache
+      VOICE_ISOLATION_ENABLED: ${VOICE_ISOLATION_ENABLED:-false}
+      VOICE_ISOLATION_MODEL_REPO: ${VOICE_ISOLATION_MODEL_REPO:-/data/model-cache/demucs}
+      VOICE_ISOLATION_TIMEOUT_SEC: ${VOICE_ISOLATION_TIMEOUT_SEC:-120}
       VOICEOVER_ENABLED: ${VOICEOVER_ENABLED:-false}
       VOICEOVER_MODEL: ${VOICEOVER_MODEL:-gpt-realtime-2.1-mini}
       VOICEOVER_VOICE: ${VOICEOVER_VOICE:-marin}
@@ -82,6 +85,7 @@ services:
     environment: *backend-env
     volumes:
       - shortcut-storage:/data/storage
+      - shortcut-model-cache:/data/model-cache:ro
     depends_on:
       mongo:
         condition: service_healthy
