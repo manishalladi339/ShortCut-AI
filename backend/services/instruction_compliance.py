@@ -137,11 +137,27 @@ def inspect_requirements(*, operations, body, ticks_per_second, expected_full_so
             issue("intent.reference_transitions","No reliable matching boundary fade was detected or safely applied; other effects are unsupported.", "warning")
         for clip,side in reference_fades:
             transition=clip.get("transition_"+side) or {}
-            boundary=clip["timeline_start"]==0 if side=="in" else clip["timeline_start"]+clip["duration"]==end
+            cut=clip["timeline_start"] if side=="in" else clip["timeline_start"]+clip["duration"]
+            boundary=cut==0 if side=="in" else cut==end
+            internal=(clip.get("metadata") or {}).get("reference_internal_dip_"+side)
+            opposite="out" if side=="in" else "in"
+            if internal:
+                # A dip is an atomic pair at an existing contiguous cut.
+                paired=[other for other,other_side in reference_fades
+                        if other is not clip and other_side==opposite
+                        and (other.get("metadata") or {}).get("reference_internal_dip_"+opposite)
+                        and (other["timeline_start"] if opposite=="in" else other["timeline_start"]+other["duration"])==cut]
+                boundary=0<cut<end and len(paired)==1
             duration=transition.get("duration",0)
-            if (not boundary or transition.get("kind")!="fade" or type(duration) is not int
+            invalid=(not boundary or transition.get("kind")!="fade" or type(duration) is not int
                 or not 0<duration<=max(1,int(clip["duration"]*.15))
-                or duration>max(1,round(1.5*ticks_per_second))):
+                or duration>max(1,round(1.5*ticks_per_second)))
+            if not invalid:
+                start=cut if side=="in" else cut-duration
+                stop=start+duration
+                invalid=any(o["timeline_start"]<stop and o["timeline_start"]+o["duration"]>start
+                            for o in visual if o not in video)
+            if invalid:
                 issue("intent.invalid_reference_transition","Reference fade does not match the supported visual boundary policy.")
     for cue in captions:
         if cue["start"] < 0 or cue["duration"] <= 0 or cue["start"]+cue["duration"] > end:
