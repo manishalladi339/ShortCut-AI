@@ -341,3 +341,20 @@ only through explicit user decisions, and never fabricate missing speech.
 - Select one to three ready, distinct reference videos in the conversational creator. Explicit permission covers the pending uploads; legacy single-reference API remains supported. Verify ownership of every selected reference before analysis.
 - Blend median shot pace with equal weight per reference and shared generic aesthetic enums. Conflicting categorical descriptors fall back to neutral/unknown; explicit color opt-in still required. No copying of reference content or exact effect reconstruction. Tests cover schema limits, conflict handling, order independence and ownership preflight.
 - Full regression and physical device checks remain necessary; no claim of exact cinematic style matching or live-model quality.
+
+
+## Batches 39–47: bounded feature completion and regression qualification
+
+- Reviewed whole-reel AI voiceover additions, with source-evidence grounding, atomic disclosure and measured narration subtitles.
+- Action-only selection uses bounded dense sampled vision evidence and rejects uncertain, missing or negative observations. This is not continuous action verification.
+- Long-caption repair uses original measured word spans only; no guessed subtitle timings.
+- Compatible HLG/PQ delivery, tagged SDR conversion, mixed-space normalization and explicit Dolby Vision base-layer warnings. Dynamic Dolby Vision metadata is not reproduced.
+- Local 8 fps optical flow for single-subject reframing, with bounded keyframes, occlusion checks and fallback. It is not identity recognition.
+- Selected authorized music can shift its source offset by at most one second for measured onset alignment. No claim that every primary cut matches a beat; no automatic music licensing.
+- Experimental voice/accompaniment separation is disabled by default. Requires a vetted local Demucs runtime and model repository visible to both API and render worker. Tests simulate the separator contract; no runtime/model weights or real vocal quality have been qualified. Do not enable on a beta server before provisioning and timing/resource testing.
+- Opt-in reference opening/closing fade detection, supported visual-only fades, explicit compliance checks and a synthetic FFmpeg fixture. Arbitrary reference effects are not reconstructed.
+- Batch repurposing supports measured original-language individual word captions (including matching-language generated narration), rejects fabricated translated word timing and avoids same-language translation. Independent instruction checks reject unverified word timing, overlaps and incorrect granularity.
+- Last fully verified implementation checkpoint: 3961146 (565 backend tests, 55 warnings; backend, frontend, browser E2E and release CI all green). Later combined changes need separate regression results; do not describe queued CI as passed.
+- Updated the 130-row acceptance audit: 35 code-supported, 49 model/device-dependent, 39 safe boundary/clarification, 7 unresolved original expectations. These are code-review categories, not live-model success rates. No live provider use or physical iPhone validation was performed.
+
+The seven unresolved expectations include exact Dolby Vision dynamic metadata, exact mixed SDR/HDR appearance, perfect voice isolation, perfectly timed beat edits with automatic licensed music, arbitrary reference effect reconstruction, production purchase entitlements, and truly unlimited revisions. Production paid exports remain disabled; private beta behavior and budget guards must not be bypassed.
