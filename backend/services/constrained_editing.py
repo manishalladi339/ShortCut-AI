@@ -1151,6 +1151,12 @@ def build_constrained_proposal(
     # positive edits separately; ambiguous negated mutations fail closed.
     if re.search(r"\b(?:do\s+not|don['’]t|never|must\s+not)\s+(?:remove|delete|hide|cut|mute|silence|lower|raise|reduce|increase|speed|change|replace|add|make|move|fade|zoom|pan)\b", instruction.lower()):
         raise ValueError("Please describe the change you want to apply; no negated edit was applied.")
+    if re.search(r"\b(?:voiceover|voice-over|narration)\b",instruction.lower()) and not re.fullmatch(
+        r"translate captions to (?:en|hi|te|ta|kn|ml|original)(?: from [\d.]+ to [\d.]+ seconds)?",instruction.strip().lower()):
+        # The dedicated reviewed narration path handles valid additions;
+        # do not partly apply unsupported compound narration requests.
+        if re.search(r"\b(?:add|generate|create|replace|remove|delete|mute)\b.{0,60}\b(?:voiceover|voice-over|narration)\b",instruction.lower()):
+            raise ValueError("Request narration separately; use a supported whole-reel voiceover command.")
     sequence = _active_sequence(state)
     tps = _ticks_per_second(sequence)
     if instruction.strip().lower() in {"create new variant","make a completely new variant while preserving this reel"}:
