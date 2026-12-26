@@ -99,3 +99,22 @@ def test_visual_retiming_requires_explicit_compatible_request():
     assert body.music_retime_visuals
     assert not apply_brief(body,'{"objective":"No music","use_selected_music":false}').music_retime_visuals
     assert not apply_brief(body,'{"objective":"No beat matching","music_beat_sync":false}').music_retime_visuals
+
+
+def test_alignment_with_explicit_visual_retiming_passes_independent_compliance():
+    from services.instruction_compliance import inspect_requirements
+    ops=_visual_montage()
+    # A track exactly as long as the montage cannot shift its source offset.
+    tick,report=asyncio.run(align_music({"duration_sec":6},ops,start_tick=0,
+        duration_ticks=6000,ticks_per_second=1000,onsets=[.5*i for i in range(1,13)],retime_visuals=True))
+    assert tick==0 and report["visual_retiming"]["status"]=="retimed_visual_cuts"
+    assert report["matched_cuts"]==2
+    for op in ops:
+        op["payload"]["volume"]=0.
+    ops.append({"operation":"add_music_bed","payload":{"asset_id":"m","timeline_start":0,"duration":6000,
+        "source_start":tick,"source_duration":6000,"metadata":{"music_alignment":report}}})
+    body=CreateAIEditPlanRequest(target_duration_sec=6,exact_duration=True,exact_cut_count=2,music_asset_id="m",
+        music_beat_sync=True,music_retime_visuals=True,include_captions=False,output_languages={"original_audio":"mute"})
+    assert inspect_requirements(operations=ops,body=body,ticks_per_second=1000)["status"]=="passed"
+    unauthorized=body.model_copy(update={"music_retime_visuals":False})
+    assert inspect_requirements(operations=ops,body=unauthorized,ticks_per_second=1000)["status"]=="failed"
