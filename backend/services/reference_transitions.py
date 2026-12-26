@@ -7,6 +7,8 @@ and matching spatial texture through the ramp. Other effects remain unknown.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import math
 import subprocess
 from pathlib import Path
@@ -63,8 +65,8 @@ def measure_fade(frames, fps=FPS):
 
 def decode_boundary(source,start,span):
     cmd=[settings.FFMPEG_PATH,"-v","error","-ss",str(start),"-i",str(source),"-t",str(span),
-         "-an","-sn","-vf",f"fps={FPS},scale={W}:{H},format=gray",
-         "-frames:v",str(math.ceil(span*FPS)),"-f","rawvideo","pipe:1"]
+         "-an","-sn","-filter_threads","1","-vf",f"fps={FPS},scale={W}:{H},format=gray",
+         "-frames:v",str(math.ceil(span*FPS)),"-c:v","rawvideo","-threads:v","1","-f","rawvideo","pipe:1"]
     out=subprocess.run(cmd,capture_output=True,timeout=25)
     if out.returncode or len(out.stdout)%(W*H):
         return []
@@ -91,13 +93,31 @@ def analyze_reference_boundaries(asset):
 
 
 async def load_reference_boundaries(user_id, asset_ids):
-    profiles=[]
+    if not 1<=len(asset_ids)<=3 or len(set(asset_ids))!=len(asset_ids):
+        return {}
+    from services.video_color import source_color_error
+    db=get_db()
+    rows=[]
     for asset_id in asset_ids:
-        row=await get_db().assets.find_one({"id":asset_id,"user_id":user_id,
-            "purpose":"reference","processing_status":"ready"},{"_id":0})
-        if not row:
+        selector={"id":asset_id,"user_id":user_id,"purpose":"reference","processing_status":"ready"}
+        row=await db.assets.find_one(selector,{"_id":0})
+        if not row or source_color_error("video",row.get("media_metadata")):
             return {}
-        profiles.append(await asyncio.to_thread(analyze_reference_boundaries,row))
+        rows.append((selector,row))
+    profiles=[]
+    for selector,row in rows:
+        key=hashlib.sha256(json.dumps([2,row.get("id"),row.get("storage_key"),
+            row.get("size_bytes"),row.get("duration_sec")],default=str).encode()).hexdigest()
+        cache=row.get("reference_transition_cache") or {}
+        if cache.get("key")==key and isinstance(cache.get("profile"),dict):
+            profile=cache["profile"]
+        else:
+            profile=await asyncio.to_thread(analyze_reference_boundaries,row)
+            if profile:
+                saved=await db.assets.update_one(selector,{"$set":{"reference_transition_cache":{"key":key,"profile":profile}}})
+                if not saved.matched_count:
+                    return {}
+        profiles.append(profile)
     result={}
     for name in ("opening_fade_sec","closing_fade_sec"):
         values=[p.get(name) for p in profiles]
