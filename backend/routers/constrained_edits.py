@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -54,6 +56,17 @@ async def create_constrained_edit(
         if not any(s["id"] == body.sequence_id for s in state["sequences"]):
             raise _error("edit.sequence_not_found", "Sequence not found",404)
         state = {**state,"active_sequence_id":body.sequence_id}
+    # A lost response or repeated tap must not re-run AI interpretation of
+    # an already prepared request on the exact same version and reel.
+    signature=hashlib.sha256(json.dumps([1,body.instruction.strip(),body.locale,
+        body.scope_start_sec,body.scope_end_sec],ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
+    pending_selector={"project_id":project_id,"user_id":user["id"],
+        "sequence_id":state["active_sequence_id"],"project_state_version":state["version"],
+        "status":"proposed","request_signature":signature}
+    existing=await get_db().ai_constrained_edit_proposals.find_one(pending_selector,{"_id":0},
+        sort=[("created_at",-1)])
+    if existing:
+        return ConstrainedEditProposalOut(**existing)
     instruction = body.instruction
     localized_interpretation = None
     try:
@@ -136,6 +149,7 @@ async def create_constrained_edit(
         **proposal,
         **language_cache,
         "sequence_id":state["active_sequence_id"],
+        "request_signature":signature,
         "instruction": body.instruction,
         "normalized_instruction": instruction if localized_interpretation else None,
         "localized_interpretation": localized_interpretation,
