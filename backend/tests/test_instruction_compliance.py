@@ -73,3 +73,43 @@ def test_exact_cut_count_requires_contiguous_primary_clips():
     assert inspect(clips,exact_cut_count=1)["status"]=="passed"
     assert inspect(clips,exact_cut_count=2)["status"]=="failed"
     assert inspect([video(duration=4000),clips[1]],exact_cut_count=1)["status"]=="failed"
+
+
+def test_reference_fade_does_not_change_actual_duration_reporting():
+    clip=video(transition_in={"kind":"fade","duration":500},metadata={"reference_visual_only_fade_in":True})
+    result=inspect([clip],reference_asset_id="ref",reference_transitions=True)
+    assert result["status"]=="passed" and result["actual_duration_sec"]==10
+
+
+def test_visual_retiming_does_not_change_actual_duration_reporting():
+    ops=[video(duration=5100,source_duration=5000,playback_rate=5000/5100,volume=0.,
+        metadata={"source_kind":"visual","music_retime_original_start":0,"music_retime_original_duration":5000}),
+         video(timeline_start=5100,duration=4900,source_duration=5000,playback_rate=5000/4900,volume=0.,
+        metadata={"source_kind":"visual","music_retime_original_start":5000,"music_retime_original_duration":5000}),
+         op("add_music_bed",asset_id="m",metadata={"music_alignment":{"status":"measured_onset_alignment"}})]
+    result=inspect(ops,music_asset_id="m",music_beat_sync=True,music_retime_visuals=True,include_captions=False,
+        output_languages={"original_audio":"mute"})
+    assert result["status"]=="passed" and result["actual_duration_sec"]==10
+
+
+def test_preserve_all_source_manifest_detects_omission_shortening_and_reordering():
+    import copy
+    body=CreateAIEditPlanRequest(target_duration_sec=10,preserve_all_source=True,include_captions=False)
+    ops=[video(asset_id="a",duration=4000,source_start=0,source_duration=4000,metadata={"preserve_all_source":True}),
+         video(asset_id="b",timeline_start=4000,duration=6000,source_start=0,source_duration=6000,metadata={"preserve_all_source":True})]
+    def check(operations):
+        return inspect_requirements(operations=operations,body=body,ticks_per_second=1000,
+                                    expected_full_sources=[("a",4000),("b",6000)])
+    assert check(ops)["status"]=="passed"
+    assert check(ops[:1])["status"]=="failed"
+    for defect in ("shorten","reorder","duplicate","source_offset","speed","overlay","fade"):
+        broken=copy.deepcopy(ops)
+        a,b=[o["payload"] for o in broken]
+        if defect=="shorten":b.update(duration=5000,source_duration=5000)
+        if defect=="reorder":a["asset_id"],b["asset_id"]=b["asset_id"],a["asset_id"]
+        if defect=="duplicate":b["asset_id"]="a"
+        if defect=="source_offset":b["source_start"]=100
+        if defect=="speed":b["playback_rate"]=1.01
+        if defect=="overlay":broken.append(op("add_broll_overlay",timeline_start=500,duration=1000))
+        if defect=="fade":b["transition_out"]={"kind":"fade","duration":100}
+        assert any(i["code"]=="intent.preserve_source" for i in check(broken)["issues"])
