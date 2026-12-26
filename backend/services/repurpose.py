@@ -33,6 +33,7 @@ from services.instruction_compliance import inspect_requirements
 from services.reference_style import load_reference_style, apply_reference_style
 
 from services.multilingual_text import normalized_tokens, hook_hits, complete_sentence
+from services.model_json import strict_json_object
 
 
 def fail(message, status=422, code="repurpose.unavailable"):
@@ -81,7 +82,7 @@ def candidate_windows(segments, target, duration, limit=60):
     for i,first in enumerate(segments):
         if first["end"]-first["start"]>maximum:
             continue
-        best=None
+        variants=[]
         parts=[]
         for j in range(i,len(segments)):
             last=segments[j]
@@ -101,10 +102,16 @@ def candidate_windows(segments, target, duration, limit=60):
             row={"id":f"w{i}-{j}","start":first["start"],"end":last["end"],
                  "hook":first["text"],"text":transcript,"score":score,
                  "segments":segments[i:j+1]}
-            if best is None or score>best["score"]:
-                best=row
-        if best:
+            variants.append(row)
+        if variants:
+            best=max(variants,key=lambda row:(row["score"],-abs(row["end"]-row["start"]-target)))
             options.append(best)
+            # Preserve a materially different ending for the same hook.
+            # The model can prefer the actual payoff and selection can avoid
+            # an overlap that the single-best heuristic would introduce.
+            alternatives=[row for row in variants if abs(row["end"]-best["end"])>=max(3.,target*.15)]
+            if alternatives:
+                options.append(max(alternatives,key=lambda row:row["score"]))
     # Keep top alternatives in every temporal bin, including late highlights.
     bins=min(12,max(1,math.ceil(duration/max(target*3,60))))
     per_bin=max(2,limit//bins)
@@ -123,17 +130,44 @@ def candidate_windows(segments, target, duration, limit=60):
             break
         if not any(abs(row["start"]-old["start"])<target*.4 for old in chosen):
             chosen.append(row)
-    return chosen[:limit]
+    # Dedicate a small part of the same bounded budget to alternative
+    # endings. Keep every selected temporal bin represented.
+    variant_budget=min(limit//5,max(0,len(chosen)-bins))
+    primary=chosen[:limit]
+    alternates=[]
+    for row in sorted(options,key=lambda r:(-r["score"],r["start"])):
+        if len(alternates)>=variant_budget:
+            break
+        if any(row["id"]==other["id"] for other in primary):
+            continue
+        if any(row["start"]==other["start"] and abs(row["end"]-other["end"])>=max(3.,target*.15)
+               for other in primary):
+            alternates.append(row)
+    for row in alternates:
+        if len(primary)<limit:
+            primary.append(row)
+            continue
+        # Replace the lowest-ranked non-anchor that isn't needed to retain
+        # the last candidate in its bin or the alternative's own base.
+        def bin_of(item):
+            return min(bins-1,int(item["start"]/max(duration,1)*bins))
+        removable=[other for other in primary if other["start"]!=row["start"]
+                   and sum(bin_of(x)==bin_of(other) for x in primary)>1
+                   and not any(x["start"]==other["start"] for x in alternates)]
+        if removable:
+            primary.remove(min(removable,key=lambda x:x["score"]))
+            primary.append(row)
+    return primary[:limit]
 
 
 def validate_rank(content, candidates):
-    data=json.loads(content)
-    if not isinstance(data,dict) or not isinstance(data.get("rankings"),list):
+    data=strict_json_object(content)
+    if set(data)!={"rankings"} or not isinstance(data.get("rankings"),list):
         raise ValueError("Invalid hook ranking")
     ids={r["id"] for r in candidates}
     ranked={}
     for item in data["rankings"]:
-        if not isinstance(item,dict) or item.get("id") not in ids or item["id"] in ranked:
+        if not isinstance(item,dict) or set(item)!={"id","score"} or not isinstance(item.get("id"),str) or item["id"] not in ids or item["id"] in ranked:
             raise ValueError("Unknown or duplicate ranking candidate")
         score=item.get("score")
         if type(score) not in (int,float) or not math.isfinite(score) or not 0<=score<=100:

@@ -103,3 +103,26 @@ def test_selection_prefers_best_repeated_message_and_respects_editorial_floor():
     scores={"best":.85,"repeat":.7,"weak":.3}
     result=select_distinct(rows,scores,10,min_model_score=.5)
     assert [r["id"] for r in result] == ["best"]
+
+
+def test_candidate_shortlist_retains_alternative_endings_without_extra_budget():
+    segments=normalize_segments([{"start":i*5,"end":i*5+5,
+        "text":f"Why this particular example {i} matters for a complete explanation."}
+        for i in range(36)],180)
+    result=candidate_windows(segments,20,180,limit=30)
+    assert len(result)<=30
+    assert any(a["start"]==b["start"] and a["end"]!=b["end"]
+               for i,a in enumerate(result) for b in result[i+1:])
+    assert min(r["start"] for r in result)<60
+    assert max(r["start"] for r in result)>120
+
+
+@pytest.mark.parametrize("content",[
+    '{"rankings":[{"id":"a","score":90,"score":50}]}',
+    '{"rankings":[{"id":"a","score":90,"invented":"hook"}]}',
+    '{"rankings":[{"id":[],"score":90}]}',
+    '{"rankings":[{"id":"a","score":NaN}]}',
+])
+def test_rank_rejects_ambiguous_or_malformed_model_evidence(content):
+    with pytest.raises(ValueError):
+        validate_rank(content,[{"id":"a"}])

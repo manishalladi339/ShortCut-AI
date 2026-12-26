@@ -43,3 +43,33 @@ def test_process_reserves_budget_for_later_sources():
     result=select_process_candidates(rows,assets,target_duration_sec=7,max_clips=2,
                                      min_clip_sec=2,max_clip_sec=8)
     assert [r["end"]-r["start"] for r in result] == [3,4]
+
+
+def test_process_reserves_visible_start_and_result_in_single_source():
+    assets={"a":{"duration_sec":60}}
+    rows=[candidate("a",0,4,"visual",.25),candidate("a",10,30,"transcript",.99),
+          candidate("a",35,39,"visual",.65),candidate("a",56,60,"visual",.25)]
+    result=select_process_candidates(rows,assets,target_duration_sec=20,max_clips=4,
+                                     min_clip_sec=2,max_clip_sec=20)
+    assert result[0]["start"]==0 and result[-1]["end"]==60
+    assert any(row["start"]==35 for row in result)
+    assert sum(row["end"]-row["start"] for row in result)<=20
+
+
+def test_process_bookends_do_not_displace_required_intermediate_source():
+    assets={"a":{"created_at":"1"},"b":{"created_at":"2"},"c":{"created_at":"3"}}
+    rows=[candidate("a",0,4,"visual",.2),candidate("a",4,8,"transcript",.99),
+          candidate("b",0,4,"visual",.4),candidate("c",0,4,"visual",.2)]
+    result=select_process_candidates(rows,assets,target_duration_sec=12,max_clips=3,
+                                     min_clip_sec=2,max_clip_sec=8)
+    assert [row["asset_id"] for row in result]==["a","b","c"]
+    assert result[0]["start"]==0
+
+
+def test_process_never_selects_invalid_or_unowned_candidate():
+    assets={"a":{}}
+    rows=[candidate("a",0,4,"visual"),candidate("a",float("nan"),5,"visual",.99),
+          candidate("missing",0,4,"visual",.99),candidate("a",-1,3,"visual",.99)]
+    result=select_process_candidates(rows,assets,target_duration_sec=12,max_clips=3,
+                                     min_clip_sec=2,max_clip_sec=8)
+    assert len(result)==1 and result[0]["start"]==0

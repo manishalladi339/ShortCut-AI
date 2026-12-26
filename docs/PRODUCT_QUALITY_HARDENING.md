@@ -230,3 +230,14 @@ only through explicit user decisions, and never fabricate missing speech.
   retains preview protection rather than requesting a clean file.
 - Browser regression checks unsigned local media access and the protected
   playback refresh flow. Physical iOS capture and reload validation pending.
+
+## Twenty-first implementation batch
+- Procedure selection reserves observed opening and ending visual moments when
+  feasible without sacrificing required source coverage, then selects distinct
+  intermediate moments. This is a grounded bookend heuristic, not recognition
+  of every recipe step or a guarantee that the last sample shows the result.
+- Repurposing retains some alternative endings for a promising hook inside the
+  existing capped ranking budget, preserving temporal bin coverage. Ranking
+  responses reject duplicate fields, unknown fields and malformed IDs.
+- Added regression scenarios for budget, chronology, source validity, alternate
+  endings and ambiguous model responses. No paid provider calls required.
