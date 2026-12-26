@@ -323,15 +323,7 @@ async def apply_plan(
         )
         track["clips"].append(clip.model_dump(mode="json"))
 
-    compliance=(plan.get("evaluation") or {}).get("instruction_compliance")
-    if isinstance(compliance,dict) and not skipped_operation_ids:
-        for seq in candidate["sequences"]:
-            if any(sid==seq["id"] for sid,_ in touched_video_tracks):
-                seq.setdefault("metadata",{})["instruction_compliance"]=copy.deepcopy(compliance)
-    else:
-        for seq in candidate["sequences"]:
-            if any(sid==seq["id"] for sid,_ in touched_video_tracks):
-                seq.setdefault("metadata",{}).pop("instruction_compliance",None)
+    persist_initial_compliance(candidate,plan,touched_video_tracks,skipped_operation_ids)
     now = utc_now()
     candidate["version"] = state["version"] + 1
     candidate["updated_at"] = now
@@ -392,3 +384,18 @@ async def apply_plan(
         },
     )
     return candidate
+
+
+def persist_initial_compliance(candidate,plan,touched_video_tracks,skipped_operation_ids):
+    """Keep historical initial-plan notes scoped to the actual applied reel."""
+    compliance=(plan.get("evaluation") or {}).get("instruction_compliance")
+    touched={sid for sid,_ in touched_video_tracks}
+    for seq in candidate["sequences"]:
+        if seq["id"] not in touched:
+            continue
+        metadata=seq.setdefault("metadata",{})
+        if isinstance(compliance,dict) and not skipped_operation_ids:
+            metadata["instruction_compliance"]=copy.deepcopy(compliance)
+        else:
+            # A partial review may no longer match the full plan's findings.
+            metadata.pop("instruction_compliance",None)
