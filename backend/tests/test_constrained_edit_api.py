@@ -226,3 +226,55 @@ def test_identical_pending_request_reuses_proposal_but_not_after_state_changes(a
     assert new.status_code==200,new.text
     assert new.json()["id"]!=one.json()["id"]
     assert new.json()["project_state_version"]==applied.json()["version"]
+
+
+def test_concurrent_identical_revision_does_not_run_second_preparation(monkeypatch):
+    import asyncio
+    import pytest
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from pymongo.errors import DuplicateKeyError
+    from routers import constrained_edits as routes
+    from models.constrained_edit import CreateConstrainedEditRequest
+
+    async def exercise():
+        entered=asyncio.Event()
+        release=asyncio.Event()
+        calls=[]
+        held={}
+        class Locks:
+            async def update_one(self,selector,update,upsert=False):
+                if selector["_id"] in held:
+                    raise DuplicateKeyError("already running")
+                held[selector["_id"]]=update["$set"]["token"]
+            async def delete_one(self,selector):
+                assert held[selector["_id"]]==selector["token"]
+                del held[selector["_id"]]
+        class Proposals:
+            async def find_one(self,*args,**kwargs):
+                return None
+        async def state(*args):
+            return {"version":1,"active_sequence_id":"s","sequences":[{"id":"s"}]}
+        async def prepare(*args):
+            calls.append(1)
+            entered.set()
+            await release.wait()
+            return "first result"
+        monkeypatch.setattr(routes,"get_db",lambda:SimpleNamespace(
+            ai_analysis_locks=Locks(),ai_constrained_edit_proposals=Proposals()))
+        monkeypatch.setattr(routes,"_get_or_create_state",state)
+        monkeypatch.setattr(routes,"_prepare_locked_edit",prepare)
+        body=CreateConstrainedEditRequest(instruction="Make captions smaller",locale="en")
+        first=asyncio.create_task(routes.create_constrained_edit("p",body,{"id":"u"}))
+        await entered.wait()
+        try:
+            with pytest.raises(HTTPException) as exc:
+                await routes.create_constrained_edit("p",body,{"id":"u"})
+            assert exc.value.status_code==409
+            assert exc.value.detail["error"]["code"]=="edit.in_progress"
+            assert len(calls)==1
+        finally:
+            release.set()
+            assert await first=="first result"
+        assert not held
+    asyncio.run(exercise())
