@@ -105,6 +105,10 @@ async def create_ai_edit_plan(
                 source["spoken_examples"] = [
                     str(unit.get("text") or "")[:220] for unit in (record.get("semantic_units") or [])[:2]]
             body = await interpret_creation(body, sources)
+        if body.audio_cleanup=="isolate_voice":
+            from services.voice_isolation import available
+            if not available():
+                raise HTTPException(503, detail="Voice isolation requires a provisioned local model and runtime. No draft was changed.")
         if body.reel_count > 1:
             raise HTTPException(409, detail={"error": {
                 "code": "planner.repurpose_requested", "message": "Create separate reels from one long video.",
@@ -118,6 +122,14 @@ async def create_ai_edit_plan(
             plan = await build_plan(project=project, user_id=user["id"], state=state, body=body, reference_style=reference)
         else:
             plan = await build_plan(project=project, user_id=user["id"], state=state, body=body)
+        if body.audio_cleanup=="isolate_voice":
+            from services.voice_isolation import validate_budget, VoiceIsolationError
+            sequence=next(s for s in state["sequences"] if s["id"]==state["active_sequence_id"])
+            tps=sequence["timebase"]["numerator"]/sequence["timebase"]["denominator"]
+            try:
+                validate_budget([op["payload"]["source_duration"]/tps for op in plan["operations"] if op["operation"]=="add_clip"])
+            except VoiceIsolationError as exc:
+                raise HTTPException(422,detail=str(exc)) from exc
         await prepare_output_languages(plan, state, body.output_languages, include_captions=body.include_captions)
         if reference:
             apply_reference_style(plan, reference, body.objective or "", allow_color=body.reference_color_grading)
