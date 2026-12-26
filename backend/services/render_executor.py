@@ -18,6 +18,7 @@ being silently ignored.
 from __future__ import annotations
 
 import math
+import shutil
 import subprocess
 from contextlib import ExitStack
 from pathlib import Path
@@ -639,8 +640,20 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                 "aresample=48000[aout]"
             )
 
-            filters.append(f"[{current_video}]{frame_tags}[sdrout]")
-            current_video = "sdrout"
+            # Burn subtitles and the server-owned draft watermark into the
+            # same filter graph. Re-encoding intermediate H.264/HEVC files
+            # can degrade the source and triple video encoding work.
+            finishing_filters = []
+            if plan.captions:
+                ass_path = root / "captions.ass"
+                ass_path.write_text(build_ass_document(plan), encoding="utf-8")
+                finishing_filters.append(f"subtitles='{_escape_filter_path(ass_path)}'")
+            if preview:
+                from services.preview_policy import WATERMARK_FILTER
+                finishing_filters.append(WATERMARK_FILTER)
+            finishing_filters.append(frame_tags)
+            filters.append(f"[{current_video}]{','.join(finishing_filters)}[finished_video]")
+            current_video = "finished_video"
             filter_complex = ";".join(filters)
             command.extend(
                 [
@@ -658,7 +671,7 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                     "-preset",
                     "veryfast",
                     "-crf",
-                    "23",
+                    "25" if preview else "23",
                     "-pix_fmt",
                     pixel_format,
                     *encoder_tags,
@@ -674,57 +687,13 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
             _run(command)
 
         pre_master = composed
-        if plan.captions:
-            ass_path = root / "captions.ass"
-            captioned = root / "captioned.mp4"
-            ass_path.write_text(build_ass_document(plan), encoding="utf-8")
-            _run(
-                [
-                    settings.FFMPEG_PATH,
-                    "-y",
-                    "-i",
-                    str(composed),
-                    "-vf",
-                    f"subtitles='{_escape_filter_path(ass_path)}',{frame_tags}",
-                    "-c:v",
-                    codec,
-                    *encoder_options,
-                    "-preset",
-                    "veryfast",
-                    "-crf",
-                    "23",
-                    "-pix_fmt",
-                    pixel_format,
-                    *encoder_tags,
-                    "-c:a",
-                    "copy",
-                    "-movflags",
-                    "+faststart",
-                    str(captioned),
-                ]
-            )
-            pre_master = captioned
-
-        if preview:
-            # Burn the mark into the encoded pixels, after captions. It cannot
-            # be removed simply by hiding an overlay in the client.
-            from services.preview_policy import WATERMARK_FILTER
-            marked = root / "preview.mp4"
-            _run([
-                settings.FFMPEG_PATH, "-y", "-i", str(pre_master),
-                "-vf", f"{WATERMARK_FILTER},{frame_tags}", "-c:v", codec, *encoder_options, "-preset",
-                "veryfast", "-crf", "25", "-pix_fmt", pixel_format,
-                *encoder_tags, "-c:a", "copy", "-movflags", "+faststart", str(marked),
-            ])
-            pre_master = marked
-
         if settings.AUDIO_MASTERING_ENABLED:
             try:
                 audio_mastering = master_audio(pre_master, output_path)
             except AudioMasteringError as exc:
                 raise RenderExecutionError(str(exc)) from exc
         else:
-            output_path.write_bytes(pre_master.read_bytes())
+            shutil.copyfile(pre_master, output_path)
             audio_mastering = {
                 "status": "disabled",
                 "target_lufs": float(settings.AUDIO_TARGET_LUFS),

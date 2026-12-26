@@ -95,7 +95,7 @@ async def create_ai_edit_plan(
             plan = await build_plan(project=project, user_id=user["id"], state=state, body=body)
         await prepare_output_languages(plan, state, body.output_languages, include_captions=body.include_captions)
         if reference:
-            apply_reference_style(plan, reference, body.objective or "")
+            apply_reference_style(plan, reference, body.objective or "", allow_color=body.reference_color_grading)
     apply_music_ducking_policy(plan, body)
     plan["evaluation"] = evaluate_plan(plan)
     await db.ai_edit_plans.insert_one(plan.copy())

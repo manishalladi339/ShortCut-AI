@@ -145,16 +145,17 @@ def _cue_override(
 def build_ass_document(plan: RenderPlan) -> str:
     """Return a complete ASS document honoring supported ProjectState caption styles."""
     base_size = _base_font_size(plan.height)
+    side_margin = max(8, round(plan.width * 0.07))
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {plan.width}
 PlayResY: {plan.height}
-WrapStyle: 2
+WrapStyle: 0
 ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Arial,{base_size},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,2,0,2,40,40,80,1
+Style: Default,Arial,{base_size},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,2,0,2,{side_margin},{side_margin},80,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text

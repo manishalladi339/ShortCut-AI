@@ -325,7 +325,7 @@ async def generate_repurpose_sequences(project,state,body,user_id):
             for seq in sequences:
                 ops=[{"operation":"add_clip","payload":clip} for track in seq["tracks"] for clip in track["clips"]]
                 ops.extend({"operation":"add_caption","payload":cue} for cue in seq["captions"])
-                apply_reference_style({"operations":ops},profile,body.objective or "")
+                apply_reference_style({"operations":ops},profile,body.objective or "", allow_color=body.reference_color_grading)
         if not await db.assets.find_one({"id":asset["id"],"user_id":user_id,"project_id":project_id,
                                         "purpose":{"$ne":"reference"},"processing_status":"ready"},{"_id":1}):
             raise fail("The original source was removed during processing.",409)

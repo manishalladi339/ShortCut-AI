@@ -164,16 +164,16 @@ def visual_pacing(body, profile):
     return min_clip, max_clip, max_clips
 
 
-def apply_reference_style(plan, profile, objective):
+def apply_reference_style(plan, profile, objective, *, allow_color=False):
     """Apply only fixed supported aesthetics; language/content remain untouched."""
     plan["reference_style"] = profile
     brief = objective.lower()
-    # Prefer explicit user instructions to the reference profile.
-    explicit_grade = bool(re.search(r"\b(?:color|colour|grade|warm|cool|black.and.white|monochrome|natural|no filter)\b", brief))
+    # A reference is not permission to change the original colors. The
+    # validated request must explicitly opt into reference color grading.
     explicit_captions = bool(re.search(r"\b(?:caption|subtitle|text)\b.{0,40}\b(?:style|font|position|top|bottom|bold|small|large|minimal|animation)\b", brief))
     for op in plan["operations"]:
         payload = op["payload"]
-        if op["operation"] in {"add_clip", "add_broll_overlay"} and not explicit_grade:
+        if op["operation"] in {"add_clip", "add_broll_overlay"} and allow_color:
             grade = profile["color_grade"]
             if grade in COLOR_FILTERS:
                 payload.setdefault("metadata", {})["reference_color_grade"] = grade

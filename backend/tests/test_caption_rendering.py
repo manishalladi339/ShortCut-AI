@@ -100,3 +100,10 @@ def test_indic_caption_font_selection():
     assert _caption_font("ನಿಮ್ಮ ವಿಡಿಯೋ") == "Noto Sans Kannada"
     assert _caption_font("നിങ്ങളുടെ വീഡിയോ") == "Noto Sans Malayalam"
     assert _caption_font("Hello") == "Arial"
+
+
+
+def test_ass_uses_smart_wrapping_and_proportional_safe_margins():
+    document = build_ass_document(_plan({}))
+    assert "WrapStyle: 0" in document
+    assert ",2,76,76,80,1" in document

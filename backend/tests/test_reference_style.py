@@ -53,7 +53,7 @@ def test_style_only_changes_allowed_aesthetics_not_media_or_caption_language():
         {"operation":"add_music_bed","payload":{"asset_id":"owned-music"}},
     ]}
     original = copy.deepcopy(plan)
-    reference_style.apply_reference_style(plan, profile, "")
+    reference_style.apply_reference_style(plan, profile, "", allow_color=True)
     assert plan["operations"][0]["payload"]["asset_id"] == "owned-clip"
     assert plan["operations"][0]["payload"]["metadata"]["reference_color_grade"] == "warm"
     assert plan["operations"][1]["payload"]["text"] == original["operations"][1]["payload"]["text"]
@@ -115,3 +115,12 @@ def test_fixed_color_filters_parse_in_ffmpeg(grade):
     result=subprocess.run([ffmpeg,"-v","error","-f","lavfi","-i","color=red:s=64x64:r=5:d=1",
         "-vf",grade+",format=yuv420p","-f","null","-"],capture_output=True,timeout=20)
     assert result.returncode==0,result.stderr.decode(errors="replace")
+
+
+
+def test_reference_does_not_change_color_without_explicit_opt_in():
+    profile = reference_style.validate_visual_style({"color_grade": "vivid"})
+    plan = {"operations":[{"operation":"add_clip","payload":{"asset_id":"original"}}]}
+    reference_style.apply_reference_style(plan, profile, "Match the editing pace")
+    assert "metadata" not in plan["operations"][0]["payload"]
+    assert not CreateAIEditPlanRequest().reference_color_grading

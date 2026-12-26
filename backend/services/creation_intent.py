@@ -37,7 +37,7 @@ def apply_brief(body: CreateAIEditPlanRequest, content: str) -> CreateAIEditPlan
             if type(duration) not in (float, int) or not math.isfinite(duration) or not 5 <= duration <= (300 if body.director_mode == "standard" else 900):
                 raise ValueError("Unsupported duration")
             updates["target_duration_sec"] = duration
-        for key in ("include_captions", "remove_dead_air", "smart_reframe", "music_ducking"):
+        for key in ("include_captions", "remove_dead_air", "smart_reframe", "music_ducking", "reference_color_grading"):
             if key in data and data[key] is not None:
                 if type(data[key]) is not bool:
                     raise ValueError("Invalid " + key)
@@ -73,6 +73,9 @@ async def interpret_creation(body: CreateAIEditPlanRequest, context: list[dict])
         "Distinguish ten separate reels from ten clips or cuts in one reel. A request for several reels without "
         f"a count may use 5. A request above {MAX_REPURPOSE_REELS} requires clarification explaining the maximum and asking for a supported count; never silently reduce the requested count. "
         "remove_dead_air, smart_reframe, music_ducking (boolean only if requested, otherwise null), "
+        "reference_color_grading (true ONLY if the creator explicitly asks to copy the reference color grade; "
+        "false when the creator asks to preserve original appearance, otherwise null). "
+        "Uploading a reference alone never authorizes a color change. "
         "clarification (one short question in the user's language only if an important ambiguity or unsupported "
         "explicit requirement prevents a faithful edit; otherwise null). For vague requests such as 'make it good', "
         "choose reasonable creative defaults and do not ask needless questions. Do not promise virality, "

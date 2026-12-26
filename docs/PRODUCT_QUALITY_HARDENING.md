@@ -29,3 +29,12 @@ the product 100% complete from mocked or synthetic tests.
 
 Quality gates should report measured evidence, allow intentional exceptions
 only through explicit user decisions, and never fabricate missing speech.
+
+## Second implementation batch
+- Subtitle and preview watermark burn-in now share the main render filter graph;
+  one video encode per render, followed only by audio mastering when enabled.
+- ASS smart wrapping and proportional side margins reduce caption clipping.
+  Actual native-script layout still needs visual checks.
+- Reference color grading defaults to off and requires explicit structured opt-in.
+- Added decoded YUV sample comparison for ungraded SDR and HLG fixtures; it is
+  not a guarantee of perceived color or fidelity after mixed-space compositing.
