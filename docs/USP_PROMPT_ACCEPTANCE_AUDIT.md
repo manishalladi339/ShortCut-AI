@@ -21,7 +21,7 @@ Code trace: `frontend/app/create.tsx`, `frontend/src/components/VoiceInstruction
 | 007 | Make that clip faster. | No selected clip or resolved time | Ask which clip. | Unresolved local reference rejects; adapter instructed to clarify. | R |
 | 008 | Make captions smaller between 15 and 5 seconds. | 20s draft | Reject invalid order. | Range validation rejects. | R |
 | 009 | Make captions smaller between 30 and 40 seconds. | 20s draft | Reject out-of-range request. | Range validation rejects. | R |
-| 010 | Make captions smaller in 1–4 seconds and 12–15 seconds. | 20s draft | Apply to only two intervals, or clarify. | Multiple ranges rejected; ask for one at a time. Multi-range editing absent. | G |
+| 010 | Make captions smaller in 1–4 seconds and 12–15 seconds. | 20s draft | Apply to only two intervals, or clarify. | One repeated caption action across up to eight explicit disjoint ranges is supported; gap cues unchanged. Other multi-range operations remain unsupported. | C |
 | 011 | Make this section faster at 3x. | Defined time scope | Do not use a different speed silently. | Explicit factor outside 1.05–1.50 rejects. | R |
 | 012 | Make the video 0.5x slower. | Draft | Slow down video and sync captions/audio. | Normalized slow pacing supports 0.50–0.95x and synchronizes source bounds, captions and supported tracks; rejects locked/unsafe overlap. | C |
 | 013 | Don't remove captions. | Draft with captions | Leave unchanged. | Negated keyword guard rejects; adapter should not normalize to remove. | R |
@@ -187,7 +187,7 @@ Code trace: `backend/services/preview_policy.py`, `backend/routers/render.py`, `
 
 ## Results summary
 
-130 scenarios: 32 code-supported, 39 model/device-dependent, 39 safe boundary/clarification, 20 gaps. These are classifications, not empirical pass counts. The release gate is **not met**. In particular do not label all prompts as passed: no actual model predictions were collected. 
+130 scenarios: 33 code-supported, 39 model/device-dependent, 39 safe boundary/clarification, 19 gaps. These are classifications, not empirical pass counts. The release gate is **not met**. In particular do not label all prompts as passed: no actual model predictions were collected. 
 
 ### Remaining blockers to the stated vision
 
@@ -212,3 +212,5 @@ Audit follow-up: original-speech individual word display and explicit literal ti
 Audit follow-up: exact duration/cut-count contracts and scoped phrase translation implemented. Three rows move to M pending model and regression verification. Exact constraints may reject infeasible footage; no guarantee of a matching edit for every input.
 
 Audit follow-up: bounded slow pacing and single-interval music volume implemented; two rows move to C conditionally, pending regression and rendered-output verification.
+
+Audit follow-up: multi-range caption action now has a narrow deterministic grammar, with intervening cues preserved. One row moves to C pending regression verification; arbitrary multi-range operations are not implemented.

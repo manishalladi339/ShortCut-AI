@@ -749,7 +749,7 @@ def test_unresolved_or_invalid_scope_never_falls_back_to_whole_video():
                         "Make captions smaller in that section",
                         "Make captions smaller between 15 and 5 seconds",
                         "Make captions smaller between 30 and 40 seconds",
-                        "Make captions smaller from 1 to 4 seconds and from 12 to 15 seconds"):
+                        "Make captions smaller from 1 to 4 seconds and from 3 to 5 seconds"):
         with pytest.raises(ValueError):
             build_constrained_proposal(project_id="project-1",user_id="user-1",state=_state(),instruction=instruction)
 
@@ -770,3 +770,19 @@ def test_negated_mutations_are_not_treated_as_positive_edits():
                         "Never remove B-roll","Don't make captions smaller"):
         with pytest.raises(ValueError):
             build_constrained_proposal(project_id="project-1",user_id="user-1",state=_state(),instruction=instruction)
+
+
+def test_multi_range_caption_prompt_preserves_gap_and_other_components():
+    state=_state()
+    state["sequences"][0]["captions"].append({"id":"gap","start":6000,"duration":1000,
+        "text":"Do not change","style":{"source":"transcript"}})
+    for instruction in ("Make captions smaller in 1–4 seconds and 12–15 seconds",
+                        "Make captions smaller from 1 to 4 seconds and from 12 to 15 seconds"):
+        proposal=build_constrained_proposal(project_id="project-1",user_id="user-1",state=state,instruction=instruction)
+        assert [op["payload"]["caption_id"] for op in proposal["operations"]]==["cap-1","cap-2"]
+        assert "1.00s–4.00s" in proposal["summary"] and "12.00s–15.00s" in proposal["summary"]
+        updated=apply_constrained_operations(state=state,operations=proposal["operations"])
+        cues={c["id"]:c for c in updated["sequences"][0]["captions"]}
+        assert cues["cap-1"]["style"]["size_scale"]==.85 and cues["cap-2"]["style"]["size_scale"]==.85
+        assert "size_scale" not in cues["gap"]["style"]
+        assert updated["sequences"][0]["tracks"][0]["clips"][0]["duration"]==20000

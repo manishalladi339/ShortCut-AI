@@ -1105,6 +1105,36 @@ def _music_operations(
     return [mode], operations
 
 
+def _multi_caption_scope(instruction, sequence, explicit_start_sec, explicit_end_sec):
+    """Recognize one repeated caption action over disjoint numeric intervals.
+
+    Other compound edits must be requested separately. This narrow grammar
+    prevents an action in one interval being silently applied to another.
+    """
+    if explicit_start_sec is not None or explicit_end_sec is not None:
+        return None
+    number=r"\d+(?:\.\d+)?"
+    interval=rf"(?:from\s+{number}\s+to\s+{number}|{number}\s*[-–—]\s*{number})\s*(?:seconds?|secs?|s)?"
+    pattern=(r"(?P<action>make\s+(?:the\s+)?(?:captions|subtitles)\s+(?:smaller|larger|bigger|pop|static|bold|simple|minimal)"
+             r"|(?:remove|hide|delete)\s+(?:the\s+)?(?:captions|subtitles))"
+             rf"\s+(?:in\s+)?(?P<ranges>{interval}(?:\s*(?:,\s*|\s+and\s+){interval}){{1,7}})")
+    match=re.fullmatch(pattern,instruction.strip().lower())
+    if not match:
+        return None
+    total=_timeline_end_ticks(sequence)/_ticks_per_second(sequence)
+    ranges=[]
+    for item in re.finditer(interval,match["ranges"]):
+        nums=re.findall(number,item.group())
+        start,end=map(float,nums)
+        if not 0<=start<end<=total:
+            raise ValueError("A requested caption interval is invalid or outside this video.")
+        ranges.append((start,end))
+    ranges.sort()
+    if any(a[1]>b[0] for a,b in zip(ranges,ranges[1:])):
+        raise ValueError("Caption intervals must not overlap.")
+    return match["action"],ranges
+
+
 def build_constrained_proposal(
     *,
     project_id: str,
@@ -1123,34 +1153,31 @@ def build_constrained_proposal(
         raise ValueError("Please describe the change you want to apply; no negated edit was applied.")
     sequence = _active_sequence(state)
     tps = _ticks_per_second(sequence)
-    start_sec, end_sec = _derive_scope(
-        instruction=instruction,
-        sequence=sequence,
-        explicit_start_sec=scope_start_sec,
-        explicit_end_sec=scope_end_sec,
-    )
-    scope_start = round(start_sec * tps)
-    scope_end = max(scope_start + 1, round(end_sec * tps))
-
+    multi=_multi_caption_scope(instruction,sequence,scope_start_sec,scope_end_sec)
     intents: list[str] = []
     operations: list[dict] = []
-    for planner in (
-        pacing_operations,
-        _speaker_removal_operations,
-        _motion_operations,
-        _transition_operations,
-        _caption_operations,
-        _broll_operations,
-        _music_operations,
-    ):
-        next_intents, next_operations = planner(
-            instruction=instruction,
-            sequence=sequence,
-            scope_start=scope_start,
-            scope_end=scope_end,
-        )
-        intents.extend(next_intents)
-        operations.extend(next_operations)
+    if multi:
+        action,ranges=multi
+        start_sec,end_sec=ranges[0][0],ranges[-1][1]
+        if additional_intents or additional_operations:
+            raise ValueError("Request other edits separately from multi-range caption changes.")
+        for start,end in ranges:
+            next_intents,next_operations=_caption_operations(instruction=action,sequence=sequence,
+                scope_start=round(start*tps),scope_end=round(end*tps))
+            intents.extend(i for i in next_intents if i not in intents)
+            operations.extend(next_operations)
+    else:
+        start_sec, end_sec = _derive_scope(
+            instruction=instruction, sequence=sequence,
+            explicit_start_sec=scope_start_sec, explicit_end_sec=scope_end_sec)
+        scope_start = round(start_sec * tps)
+        scope_end = max(scope_start + 1, round(end_sec * tps))
+        for planner in (pacing_operations,_speaker_removal_operations,_motion_operations,
+                        _transition_operations,_caption_operations,_broll_operations,_music_operations):
+            next_intents,next_operations=planner(instruction=instruction,sequence=sequence,
+                scope_start=scope_start,scope_end=scope_end)
+            intents.extend(next_intents)
+            operations.extend(next_operations)
 
     intents.extend(additional_intents or [])
     operations.extend(additional_operations or [])
@@ -1198,9 +1225,8 @@ def build_constrained_proposal(
         for component in ("primary story clips", "captions", "B-roll", "music")
         if component not in {touched_labels.get(value, value) for value in touched}
     ]
-    preserve_rules = [
-        f"Preserve all timeline content outside {start_sec:.2f}s–{end_sec:.2f}s.",
-    ]
+    scope_label=", ".join(f"{a:.2f}s–{b:.2f}s" for a,b in ranges) if multi else f"{start_sec:.2f}s–{end_sec:.2f}s"
+    preserve_rules = [f"Preserve all timeline content outside the requested interval(s): {scope_label}."]
     if structural:
         preserve_rules.append(
             "Ripple synchronized timeline items globally while preserving retained "
@@ -1230,7 +1256,7 @@ def build_constrained_proposal(
             f"Proposed {len(operations)} localized change"
             f"{'' if len(operations) == 1 else 's'} to "
             + ", ".join(touched)
-            + f" between {start_sec:.2f}s and {end_sec:.2f}s."
+            + f" in {scope_label}."
         ),
         "operations": operations,
     }

@@ -311,3 +311,6 @@ only through explicit user decisions, and never fabricate missing speech.
 - Scoped music volume now splits only an existing music bed into contiguous source ranges, adjusting the requested interval while retaining original timing and other volume. A split across an existing fade is rejected. Partial removal is a non-destructive mute.
 
 - Follow-up: include scoped music operation in API schema and client type; expose every proposal reason in simplified review (including time-stretch disclosure). Complete the scoped-translation fixture with required canonical state fields; unchanged assertions verify applied text/timing.
+
+## Thirty-first implementation batch
+- One supported caption action over up to eight disjoint numeric intervals now produces a single reviewed proposal. Fully contained cues only; intervening captions and other tracks remain unchanged. Overlapping ranges or mixed actions remain unsupported and are rejected.
