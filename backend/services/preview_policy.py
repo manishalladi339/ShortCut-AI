@@ -46,7 +46,7 @@ def render_fingerprint(plan: RenderPlan) -> str:
     """
     data=plan.model_dump(mode="json",exclude={"project_state_version"})
     encoded=json.dumps(data,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False)
-    return hashlib.sha256(("shortcut-render-v1\n"+encoded).encode("utf-8")).hexdigest()
+    return hashlib.sha256(("shortcut-render-v2\n"+encoded).encode("utf-8")).hexdigest()
 
 
 def render_identity_query(plan: RenderPlan, fingerprint: str) -> dict:
