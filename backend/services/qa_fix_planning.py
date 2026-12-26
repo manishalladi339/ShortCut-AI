@@ -6,7 +6,7 @@ import uuid
 from collections import defaultdict
 from copy import deepcopy
 from typing import Any
-from services.caption_qa_policy import can_retime, caption_lane
+from services.caption_qa_policy import can_retime, caption_lane, measured_long_caption_parts
 
 
 _SUPPORTED_CODES = {
@@ -203,6 +203,28 @@ def build_qa_fix_proposal(
         # They must stay aligned to the narration, and independent overlays
         # deliberately occupy different screen positions.
         if not can_retime(style):
+            if "captions.long_text" not in codes:
+                continue
+            lane=caption_lane(style)
+            previous_end=max((int(prev["start"])+int(prev["duration"]) for prev in captions[:index]
+                              if caption_lane(prev.get("style"))==lane),default=-1)
+            measured=measured_long_caption_parts(cue,previous_end=previous_end,visual_end=visual_end)
+            if not measured:
+                continue
+            replacements=[]
+            for part_index,part in enumerate(measured):
+                part_style={**style,"measured_word_spans":part["measured_word_spans"],
+                    "original_text":part["text"],"qa_repaired":True,"qa_source_export_id":str(export_doc["id"]),
+                    "qa_issue_codes":["captions.long_text"]}
+                if style.get("source")=="narration_transcript":
+                    part_style["narration_relative_start"]=style["narration_relative_start"]+part["start"]-cue["start"]
+                    part_style["narration_duration"]=part["duration"]
+                replacements.append({"id":_replacement_id(caption_id,part_index),"start":part["start"],
+                    "duration":part["duration"],"text":part["text"],"style":part_style})
+            operations.append({"id":str(uuid.uuid4()),"operation":"repair_caption","component":"captions",
+                "payload":{"sequence_id":sequence["id"],"caption_id":caption_id,"replacements":replacements,
+                           "qa_issue_codes":["captions.long_text"],"source_export_id":str(export_doc["id"])},
+                "reason":"Split long caption at measured word boundaries, preserving every word and its timing."})
             continue
 
         original_start = int(cue.get("start") or 0)
