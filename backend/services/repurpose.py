@@ -628,10 +628,16 @@ async def generate_repurpose_sequences(project,state,body,user_id):
         if body.reference_asset_id or body.reference_asset_ids:
             profile=(await load_blended_reference_style(user_id,body.reference_asset_ids)
                      if body.reference_asset_ids else await load_reference_style(user_id,body.reference_asset_id))
+            boundaries={}
+            if body.reference_transitions:
+                from services.reference_transitions import load_reference_boundaries, apply_boundary_fades
+                boundaries=await load_reference_boundaries(user_id,body.reference_asset_ids or [body.reference_asset_id])
             for seq in sequences:
                 # Style only the visual and speech-caption lanes; never grade audio.
                 ops = reel_operations(seq)
                 apply_reference_style({"operations":ops},profile,body.objective or "", allow_color=body.reference_color_grading)
+                if body.reference_transitions:
+                    apply_boundary_fades(ops,boundaries,1000)
                 for op in ops:
                     payload=op["payload"]
                     if op["operation"]=="add_caption":
@@ -639,7 +645,12 @@ async def generate_repurpose_sequences(project,state,body,user_id):
                         cue["style"]=payload["style"]
                     elif op["operation"]=="add_clip":
                         track=next(t for t in seq["tracks"] if t["id"]==payload["track_id"])
-                        next(c for c in track["clips"] if c["id"]==payload["id"])["metadata"]=payload["metadata"]
+                        clip=next(c for c in track["clips"] if c["id"]==payload["id"])
+                        clip["metadata"]=payload["metadata"]
+                        if body.reference_transitions:
+                            for side in ("transition_in","transition_out"):
+                                if payload.get(side):
+                                    clip[side]=payload[side]
         if not await db.assets.find_one({"id":asset["id"],"user_id":user_id,"project_id":project_id,
                                         "purpose":{"$ne":"reference"},"processing_status":"ready"},{"_id":1}):
             raise fail("The original source was removed during processing.",409)
