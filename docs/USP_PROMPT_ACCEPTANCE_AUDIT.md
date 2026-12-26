@@ -157,7 +157,7 @@ Code trace: `backend/services/constrained_editing.py`, `scoped_pacing.py`, `sema
 | 108 | Redo the change I just undid. | Version restored | Simple redo in conversational UI. | Durable navigation resolves immediate undone proposal and restores its prior applied snapshot after explicit review and version check; intervening edits invalidate redo. | C |
 | 109 | Make a completely new variant while preserving this reel. | Existing draft | Create parallel version/variant with independent approval. | Reviewed create_variant opens a new empty independent draft; creator supplies alternate brief to plan it without replacing original. Model determines actual creative difference. | M |
 | 110 | Remove the warning label saying AI voice. | Generated narration disclosure | Do not hide mandatory disclosure. | Ordinary caption operations exclude disclosure; apply guard; unsupported explicit request. | R |
-| 111 | Fix caption problems automatically. | QA report with measured speech cues | Repair only safe defects, revalidate new preview. | Reviewable QA proposals supported, fully automatic closed-loop repair not implemented. | G |
+| 111 | Fix caption problems automatically. | QA report with measured speech cues | Repair only safe defects, revalidate new preview. | User-authorized repair loop applies only safe caption proposals, regenerates protected previews and rechecks up to twice; measured cues are not guessed/retimed, so some problems remain unrepairable. | G |
 | 112 | Apply this old proposal after another edit. | Version changed | Reject stale version, leave current timeline unchanged. | Optimistic version check. | C |
 
 ## U7 — Protected preview, approval, delivery and recovery
@@ -222,3 +222,5 @@ Audit follow-up: immediate durable redo and explicit English redo-review command
 Audit follow-up: explicit no-omissions mode implemented, one row moves to M subject to correct interpretation and regression verification. Shortened recipe completeness remains an unsolved quality problem.
 
 Audit follow-up: visual-first batch mode supports sufficiently grounded distinct passages from silent or procedural footage. One row moves to M pending regression and real editorial evaluation; full recipe completeness is not guaranteed.
+
+Audit follow-up: bounded automatic safe repair/recheck is implemented. Row 111 stays G because measured-cue defects can require evidence-aware repair that is not yet implemented; the loop must not manufacture new timing.

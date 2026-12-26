@@ -326,3 +326,6 @@ only through explicit user decisions, and never fabricate missing speech.
 
 ## Thirty-fifth implementation batch
 - Visual-first batch repurposing selects bounded, distinct chronological source passages using multiple sampled observations; it never removes silent visual actions just because audio is silent. Visual evidence is labeled distinctly from transcript evidence in ranking. Sparse/repeated observations reject, no invented captions. Actual duration and exact cut constraints checked before ranking. Complete recipe coverage in each short reel is not guaranteed.
+
+## Thirty-sixth implementation batch
+- Explicit automatic caption-repair action runs at most two server-validated repair/preview cycles. Only caption repair proposals are allowed; exact sequence and current version are checked, and the loop stops if the number of fixable findings does not improve. Never auto-approves a clean export. Measured timing, generated titles and disclosure captions remain protected from guessed retiming. This does not guarantee all caption issues can be repaired; native loop behaviour and real-output QA require validation.

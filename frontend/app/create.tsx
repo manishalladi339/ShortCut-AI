@@ -57,6 +57,7 @@ export default function CreateVideo() {
   const [undoVersion,setUndoVersion]=useState<number|null>(null);
   const [redoVersion,setRedoVersion]=useState<number|null>(null);
   const [redoReview,setRedoReview]=useState(false);
+  const [repairReview,setRepairReview]=useState(false);
   const [history,setHistory]=useState<ConstrainedEditProposal[]>([]);
   const [loading,setLoading]=useState(Boolean(params.id));
   const [playbackRevision,setPlaybackRevision]=useState(0);
@@ -81,7 +82,7 @@ export default function CreateVideo() {
     const version=state?.version;
     if(!id||!user||!sid||version===undefined)return;
     let live=true;
-    setHistory([]);setProposal(null);setUndoVersion(null);setRedoVersion(null);setRedoReview(false);
+    setHistory([]);setProposal(null);setUndoVersion(null);setRedoVersion(null);setRedoReview(false);setRepairReview(false);
     void constrainedEditsApi.list(id,sid).then(rows=>{
       if(!live)return;
       setHistory(rows);
@@ -288,7 +289,11 @@ export default function CreateVideo() {
     if(["redo","redo last change","redo the change i just undid"].includes(request.trim().toLowerCase().replace(/[.!]$/,""))){
       setError(redoVersion===null?t("redoUnavailable"):"");setRedoReview(redoVersion!==null);setProposal(null);return;
     }
-    setRedoReview(false);
+    if(["fix caption problems automatically","automatically repair captions"].includes(request.trim().toLowerCase().replace(/[.!]$/,""))){
+      const supported=result?.preset==="preview_480p"&&result.qa_report?.issues.some(issue=>issue.auto_fixable);
+      setError(supported?"":t("noSafeRepairs"));setRepairReview(Boolean(supported));setProposal(null);return;
+    }
+    setRepairReview(false);setRedoReview(false);
     inFlight.current=true;
     setError("");setClarification(null);setAnswer("");setPhase("plan");setProposal(null);
     try{
@@ -311,6 +316,31 @@ export default function CreateVideo() {
     try{
       const next=await constrainedEditsApi.createQaFixProposal(id,result.id);
       setProposal(next);setHistory(old=>[next,...old.filter(p=>p.id!==next.id)]);
+    }catch(e){setError(message(e));}finally{inFlight.current=false;setPhase(null);}
+  }
+  async function repairAndRecheck(){
+    if(!id||!state||!result||busy||inFlight.current||result.preset!=="preview_480p"||!isCurrentArtifact(result,state))return;
+    inFlight.current=true;setError("");setPhase("plan");setProposal(null);setRepairReview(false);setChange("");
+    let currentState=state;
+    let currentArtifact=result;
+    const sid=result.sequence_id;
+    const fixable=(a:ExportArtifact)=>a.qa_report?.issues.filter(issue=>issue.auto_fixable).length??0;
+    try{
+      // Explicit button consent covers a maximum of two caption-only
+      // repair/preview cycles. Never approve/export automatically.
+      for(let round=0;round<2;round++){
+        const before=fixable(currentArtifact);
+        if(!before)break;
+        const next=await constrainedEditsApi.createQaFixProposal(id,currentArtifact.id);
+        if(next.project_state_version!==currentState.version||next.sequence_id!==sid||
+          !next.operations.length||next.operations.some(op=>op.operation!=="repair_caption"||op.component!=="captions"))throw new Error(t("noSafeRepairs"));
+        const updated=await constrainedEditsApi.apply(id,next.id,{expected_version:currentState.version});
+        setUndoVersion(currentState.version);
+        currentState=updated;
+        currentArtifact=await render(id,currentState,undefined,sid);
+        if(fixable(currentArtifact)>=before)break;
+      }
+      if(fixable(currentArtifact)>0)setError(t("repairRemaining"));
     }catch(e){setError(message(e));}finally{inFlight.current=false;setPhase(null);}
   }
   async function applyChange(){
@@ -447,7 +477,11 @@ export default function CreateVideo() {
         {result?.qa_report&&<View style={{padding:12,gap:8,borderRadius:12,backgroundColor:colors.surface1}}>
           <Text style={[typography.bodyMed,{color:result.qa_status==="failed"?colors.danger:colors.textHigh}]}>{t(result.qa_status==="passed"?"qualityPassed":result.qa_status==="failed"?"qualityFailed":"qualityReview")}</Text>
           {result.qa_report.issues.slice(0,8).map((issue,i)=><View key={issue.code+i} style={{gap:3}}><Text style={{color:issue.severity==="error"?colors.danger:colors.textMedium}}>{issue.message}</Text>{issue.suggested_action&&<Text style={{color:colors.textLow,fontSize:12}}>{issue.suggested_action}</Text>}</View>)}
-          {isPreview&&result.qa_report.issues.some(issue=>issue.auto_fixable)&&<Button label={t("qualityRepair")} variant="secondary" disabled={busy} onPress={()=>void prepareQualityRepair()}/>}
+          {isPreview&&result.qa_report.issues.some(issue=>issue.auto_fixable)&&<>
+            <Button label={t("qualityRepair")} variant="secondary" disabled={busy} onPress={()=>void prepareQualityRepair()}/>
+            <Text style={{color:colors.textMedium,fontSize:12}}>{t("repairConsent")}</Text>
+            <Button label={t("autoRepair")} variant="secondary" disabled={busy} onPress={()=>void repairAndRecheck()}/>
+          </>}
           {result.qa_report.issues.length>8&&<Text style={{color:colors.textLow}}>+ {result.qa_report.issues.length-8}</Text>}
         </View>}
       </>}
@@ -472,6 +506,7 @@ export default function CreateVideo() {
         {proposal&&<View style={{gap:10,padding:14,backgroundColor:colors.surface1,borderRadius:12}}>{proposal.localized_interpretation&&<Text style={{color:colors.textHigh,fontSize:16}}>{proposal.localized_interpretation}</Text>}<Text style={{color:colors.textMedium}}>{proposal.summary}</Text>{proposal.operations.map(op=><Text key={op.id} style={{color:colors.textMedium,fontSize:13}}>{op.reason}</Text>)}<Button label={t("apply")} disabled={busy||!proposal.operations.length} onPress={applyChange}/></View>}
         <Button label={t("newVariant")} variant="secondary" disabled={busy} onPress={()=>void prepareChange("create new variant")}/>
         {undoVersion!==null&&<Button label={t("undo")} variant="secondary" disabled={busy} onPress={()=>void restoreReviewed("undo")}/>}
+        {repairReview&&<><Text style={{color:colors.textMedium}}>{t("repairConsent")}</Text><Button label={t("autoRepair")} variant="secondary" disabled={busy} onPress={()=>void repairAndRecheck()}/></>}
         {redoReview&&<Text style={{color:colors.textMedium}}>{t("redoReview")}</Text>}
         {redoVersion!==null&&<Button label={t("redo")} variant="secondary" disabled={busy} onPress={()=>void restoreReviewed("redo")}/>}
       </>}
