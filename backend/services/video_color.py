@@ -77,3 +77,61 @@ def native_hdr_transfer(clips, source_colors):
 def preserve_hlg(clips, source_colors):
     """Compatibility helper for older callers."""
     return native_hdr_transfer(clips, source_colors) == "arib-std-b67"
+
+
+# Only known FFmpeg/zscale enumerations are inserted in filters.
+SDR_PRIMARIES={"bt709","bt470m","bt470bg","smpte170m","smpte240m","bt2020","smpte431","smpte432"}
+SDR_TRANSFERS={"bt709","bt470m","bt470bg","smpte170m","smpte240m","iec61966-2-1","iec61966-2-4","bt2020-10","bt2020-12"}
+SDR_MATRICES={"bt709","fcc","bt470bg","smpte170m","smpte240m","bt2020nc","bt2020c"}
+HDR_TRANSFERS={"arib-std-b67","smpte2084"}
+
+
+def sdr_to_bt709_filter(metadata):
+    """Normalize fully tagged non-BT.709 SDR without an artistic grade.
+
+    Unspecified or unsupported tags are not guessed here; the legacy SDR
+    compatibility conversion remains for those inputs.
+    """
+    p,t,m,r=(metadata.get(k) for k in ("color_primaries","color_transfer","color_space","color_range"))
+    if p not in SDR_PRIMARIES or t not in SDR_TRANSFERS or m not in SDR_MATRICES or r not in {"tv","pc"}:
+        return ""
+    if (p,t,m,r)==("bt709","bt709","bt709","tv"):
+        return ""
+    return (f"zscale=pin={p}:tin={t}:min={m}:rin={'full' if r=='pc' else 'limited'}:"
+            "p=bt709:t=bt709:m=bt709:r=limited:dither=error_diffusion,format=yuv420p")
+
+
+def dolby_base_compatible(metadata):
+    """Allow only explicitly compatible, tagged base-layer signals.
+
+    Editing/re-encoding cannot retain original dynamic Dolby Vision RPU
+    metadata. Profile 5 and unknown/non-compatible base layers must not be
+    interpreted as ordinary YUV, which can produce wildly incorrect colors.
+    """
+    if "dolby_vision" not in metadata:
+        return True
+    dv=metadata.get("dolby_vision") or {}
+    compat=dv.get("dv_bl_signal_compatibility_id")
+    transfer=metadata.get("color_transfer")
+    if dv.get("bl_present_flag")!=1 or dv.get("dv_profile") not in {7,8}:
+        return False
+    if compat==1:
+        return transfer=="smpte2084" and metadata.get("color_primaries")=="bt2020"
+    if compat==4:
+        return transfer=="arib-std-b67" and metadata.get("color_primaries")=="bt2020"
+    if compat==2:
+        return transfer in SDR_TRANSFERS and metadata.get("color_primaries") in SDR_PRIMARIES
+    return False
+
+
+def color_policy(source_colors,native_transfer):
+    values=list(source_colors.values())
+    hdr=sum(v.get("color_transfer") in HDR_TRANSFERS for v in values)
+    dolby=sum("dolby_vision" in v for v in values)
+    return {"output_transfer":native_transfer or "bt709",
+            "source_video_count":len(values),"hdr_source_count":hdr,
+            "dolby_vision_source_count":dolby,"dolby_vision_dynamic_metadata_preserved":False if dolby else None,
+            "hdr_tone_mapped_to_sdr":bool(hdr and not native_transfer),
+            "tagged_sdr_normalized_count":sum(bool(sdr_to_bt709_filter(v)) for v in values),
+            "unknown_color_tags_count":sum(any(v.get(k) in {None,"unknown","unspecified"} for k in
+                ("color_primaries","color_transfer","color_space","color_range")) for v in values)}
