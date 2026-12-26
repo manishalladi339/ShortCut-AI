@@ -584,14 +584,14 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                 )
                 label = f"amixsrc{idx}"
                 fade_in = _audio_transition_seconds(
-                    clip.transition_in,
+                    None if clip.metadata.get("reference_visual_only_fade_in") and clip.track_kind=="video" else clip.transition_in,
                     track_kind=clip.track_kind,
                     numerator=plan.timebase_numerator,
                     denominator=plan.timebase_denominator,
                     clip_duration_sec=target_duration,
                 )
                 fade_out = _audio_transition_seconds(
-                    clip.transition_out,
+                    None if clip.metadata.get("reference_visual_only_fade_out") and clip.track_kind=="video" else clip.transition_out,
                     track_kind=clip.track_kind,
                     numerator=plan.timebase_numerator,
                     denominator=plan.timebase_denominator,
