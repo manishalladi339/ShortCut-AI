@@ -146,3 +146,19 @@ def source_color_error(kind, metadata):
     if kind=="video" and not dolby_base_compatible(metadata or {}):
         return UNSUPPORTED_DOLBY_MESSAGE
     return None
+
+
+def sdr_analysis_filter(metadata):
+    """Normalize only known tagged sources before producing SDR JPEG/proxy evidence."""
+    return hdr_to_sdr_filter(metadata or {}) or sdr_to_bt709_filter(metadata or {})
+
+
+def delivery_color_mismatches(metadata, policy):
+    """Verify all declared output colour fields, not just transfer."""
+    transfer=policy.get("output_transfer")
+    if transfer not in {"bt709","arib-std-b67","smpte2084"}:
+        return ["output_transfer"]
+    expected={"color_transfer":transfer,"color_range":"tv",
+              "color_primaries":"bt709" if transfer=="bt709" else "bt2020",
+              "color_space":"bt709" if transfer=="bt709" else "bt2020nc"}
+    return [key for key,value in expected.items() if metadata.get(key)!=value]
