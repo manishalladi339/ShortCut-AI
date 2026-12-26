@@ -39,6 +39,18 @@ test("email user chooses language and creates a real no-credit video", async ({ 
   const output = await page.request.get(url!);
   expect(output.ok()).toBeTruthy();
   expect((await output.body()).byteLength).toBeGreaterThan(1000);
+  if(url!.includes("/_local-storage/")){
+    expect((await page.request.get(url!.split("?")[0])).status()).toBe(403);
+  }
+  // Refresh the same authorized artifact without asking the renderer or AI
+  // to create anything. Protected controls must remain in force.
+  const refreshed=page.waitForResponse(r=>r.request().method()==="GET"&&/\/exports\/[^/?]+$/.test(r.url())&&r.ok());
+  await page.getByTestId("refresh-playback").click();
+  const artifact=await (await refreshed).json();
+  expect(artifact.preview_url).toBeTruthy();
+  expect(artifact.download_url).toBeNull();
+  await expect(video).toHaveAttribute("src",artifact.preview_url);
+  await expect(video).toHaveAttribute("controlslist",/nodownload/);
   await expect(page.getByText("Watch or download", {exact:true})).toHaveCount(0);
   // Approval is the only action in this flow that requests a clean artifact.
   await page.getByTestId("approve-final-export").click();

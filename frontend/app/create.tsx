@@ -52,6 +52,7 @@ export default function CreateVideo() {
   const [undoVersion,setUndoVersion]=useState<number|null>(null);
   const [history,setHistory]=useState<ConstrainedEditProposal[]>([]);
   const [loading,setLoading]=useState(Boolean(params.id));
+  const [playbackRevision,setPlaybackRevision]=useState(0);
   const inFlight=useRef(false);
   const uploadTickets=useRef(new Map<string,PresignResp>());
   const [uploadProgress,setUploadProgress]=useState<number|null>(null);
@@ -299,6 +300,21 @@ export default function CreateVideo() {
     inFlight.current=true;setError("");setPhase("plan");
     try{const s=await api<ProjectState>("/projects/"+id+"/versions/"+undoVersion+"/restore",{method:"POST",body:{expected_version:state.version}});setUndoVersion(null);await render(id,s);}catch(e){setError(message(e));}finally{inFlight.current=false;setPhase(null);}
   }
+  async function refreshPlayback(){
+    if(!id||!state||!result||busy||inFlight.current||result.project_state_version!==state.version)return;
+    inFlight.current=true;setError("");setPhase("refreshPlayback");
+    try{
+      // Refresh an existing owner-authorized capability; no render, upload
+      // or AI request. Remount the player even if the URL is unchanged.
+      const fresh=await exportsApi.get(id,result.id);
+      if(fresh.project_state_version!==state.version||fresh.sequence_id!==result.sequence_id||
+          fresh.status!=="completed"||!(fresh.preview_url||fresh.download_url)){
+        setResult(null);throw new Error(t("retry"));
+      }
+      setArtifacts(old=>[fresh,...old.filter(a=>a.id!==fresh.id)]);
+      setResult(fresh);setPlaybackRevision(n=>n+1);
+    }catch(e){setError(message(e));}finally{inFlight.current=false;setPhase(null);}
+  }
   async function saveOrShare(action:"save"|"share"){
     if(!id||!state||!result||busy||inFlight.current||result.project_state_version!==state.version)return;
     inFlight.current=true;setError("");setPhase("downloadExport");
@@ -374,8 +390,9 @@ export default function CreateVideo() {
       {hasEdit&&!url&&!busy&&<Button label={t("preview")} onPress={()=>create("render")}/>}
       {url&&<>
         <View style={{height:360,backgroundColor:"#000",borderRadius:16,overflow:"hidden"}}>
-          <VideoPreview url={url} protectedPreview={isPreview} />
+          <VideoPreview key={`${result?.id}:${playbackRevision}`} url={url} protectedPreview={isPreview} />
         </View>
+        <Button testID="refresh-playback" label={t("refreshPlayback")} variant="secondary" disabled={busy} onPress={()=>void refreshPlayback()}/>
         {isPreview?<><Text style={{color:colors.textMedium}}>{t("previewHelp")}</Text><Button testID="approve-final-export" label={t("approveExport")} disabled={busy||result?.qa_status==="failed"} onPress={()=>void approveExport()}/></>:<>{Platform.OS==="ios"&&<Button label={t("savePhotos")} disabled={busy||result?.qa_status==="failed"} onPress={()=>void saveOrShare("save")}/>}<Button label={t(Platform.OS==="web"?"watch":"shareVideo")} disabled={busy||result?.qa_status==="failed"} onPress={()=>void saveOrShare("share")}/></>}
         {result?.qa_report&&<View style={{padding:12,gap:8,borderRadius:12,backgroundColor:colors.surface1}}>
           <Text style={[typography.bodyMed,{color:result.qa_status==="failed"?colors.danger:colors.textHigh}]}>{t(result.qa_status==="passed"?"qualityPassed":result.qa_status==="failed"?"qualityFailed":"qualityReview")}</Text>

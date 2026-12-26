@@ -223,3 +223,10 @@ only through explicit user decisions, and never fabricate missing speech.
   paths are rejected even if signed. Existing JWT sessions and projects are
   unchanged. The development JWT configuration itself is still unsuitable
   for untrusted/public networks; production requires its own strong secret and S3.
+
+## Twentieth implementation batch
+- Existing exports can refresh playback access without re-rendering, using
+  an owner-authorized API read. Explicit reload remounts the player, and
+  retains preview protection rather than requesting a clean file.
+- Browser regression checks unsigned local media access and the protected
+  playback refresh flow. Physical iOS capture and reload validation pending.
