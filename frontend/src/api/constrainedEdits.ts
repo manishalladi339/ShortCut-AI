@@ -1,7 +1,7 @@
 import { api } from "./client";
 import { ProjectState } from "./projectState";
 
-export type ConstrainedComponent = "story" | "broll" | "music" | "captions";
+export type ConstrainedComponent = "story" | "broll" | "music" | "captions" | "narration";
 
 export interface ConstrainedEditOperation {
   id: string;
@@ -10,6 +10,7 @@ export interface ConstrainedEditOperation {
     | "set_clip_properties"
     | "scope_music_volume"
     | "create_variant"
+    | "add_reviewed_voiceover"
     | "update_caption"
     | "translate_caption"
     | "remove_caption"
