@@ -32,7 +32,7 @@ from services.output_languages import LANGUAGES, localized_copy, translated_capt
 from services.music_ducking import apply_music_ducking_policy
 from services.transition_planning import bounded_fade_ticks
 from services.instruction_compliance import inspect_requirements
-from services.reference_style import load_reference_style, apply_reference_style
+from services.reference_style import load_reference_style, load_blended_reference_style, apply_reference_style
 
 from services.multilingual_text import normalized_tokens, hook_hits, complete_sentence
 from services.model_json import strict_json_object
@@ -587,8 +587,9 @@ async def generate_repurpose_sequences(project,state,body,user_id):
                 await translate_sequences(sequences,body,user_id,project_id)
         else:
             await translate_sequences(sequences,body,user_id,project_id)
-        if body.reference_asset_id:
-            profile=await load_reference_style(user_id,body.reference_asset_id)
+        if body.reference_asset_id or body.reference_asset_ids:
+            profile=(await load_blended_reference_style(user_id,body.reference_asset_ids)
+                     if body.reference_asset_ids else await load_reference_style(user_id,body.reference_asset_id))
             for seq in sequences:
                 # Style only the visual and speech-caption lanes; never grade audio.
                 ops = reel_operations(seq)
