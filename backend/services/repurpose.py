@@ -32,9 +32,7 @@ from services.output_languages import LANGUAGES, localized_copy, translated_capt
 from services.instruction_compliance import inspect_requirements
 from services.reference_style import load_reference_style, apply_reference_style
 
-HOOK_WORDS = ("why", "how", "secret", "mistake", "truth", "never", "but", "actually",
-              "क्यों", "कैसे", "गलती", "सच", "ఎందుకు", "ఎలా", "తప్పు", "నిజం",
-              "ஏன்", "எப்படி", "தவறு", "ಯಾಕೆ", "ಹೇಗೆ", "ತಪ್ಪು", "എന്തുകൊണ്ട്", "എങ്ങനെ", "തെറ്റ്")
+from services.multilingual_text import normalized_tokens, hook_hits, complete_sentence
 
 
 def fail(message, status=422, code="repurpose.unavailable"):
@@ -63,15 +61,14 @@ def normalize_segments(rows, duration):
 
 def words(text):
     # Unicode letters and combining marks; no English-only token requirement.
-    return set(re.findall(r"[^\s.,!?;:।॥…]+",text.casefold()))
+    return set(normalized_tokens(text))
 
 
 def hook_score(first, transcript, length, target):
     h,_=heuristic_highlight_score(first,asset_duration_sec=None)
-    head=first["text"].casefold()
-    cue_hits=sum(1 for term in HOOK_WORDS if term in head)
-    density=min(1.,len(words(transcript))/max(12.,length*1.2))
-    complete=1. if transcript.rstrip().endswith((".","!","?","।","॥","…")) else .4
+    cue_hits=len(hook_hits(first["text"]))
+    density=min(1.,len(normalized_tokens(transcript))/max(12.,length*1.2))
+    complete=1. if complete_sentence(transcript) else .4
     duration_fit=max(0.,1-abs(length-target)/max(1.,target))
     return min(1.,.35*h+.20*min(1.,cue_hits/2)+.15*density+.15*complete+.15*duration_fit)
 
@@ -97,7 +94,8 @@ def candidate_windows(segments, target, duration, limit=60):
             if length<minimum:
                 continue
             transcript=" ".join(parts)
-            if len(words(transcript))<8:
+            tokens=normalized_tokens(transcript)
+            if len(tokens)<8 or len(set(tokens))<4:
                 continue
             score=hook_score(first,transcript,length,target)
             row={"id":f"w{i}-{j}","start":first["start"],"end":last["end"],

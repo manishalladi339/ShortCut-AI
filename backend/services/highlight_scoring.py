@@ -8,12 +8,11 @@ from __future__ import annotations
 import math
 import re
 
-QUESTION_RE = re.compile(r"\?")
+from services.multilingual_text import normalized_tokens, hook_hits as language_hook_hits, complete_sentence
+
+QUESTION_RE = re.compile(r"[?？]")
 NUMBER_RE = re.compile(r"\b\d+(?:\.\d+)?%?\b")
-HOOK_TERMS = {
-    "but", "however", "secret", "mistake", "problem", "why", "how", "never",
-    "best", "worst", "surprising", "important", "truth", "actually", "because",
-}
+
 
 
 def _clamp(value: float) -> float:
@@ -25,7 +24,7 @@ def heuristic_highlight_score(unit: dict, *, asset_duration_sec: float | None) -
     start = float(unit.get("start") or 0.0)
     end = float(unit.get("end") or start)
     duration = max(0.0, end - start)
-    words = [token.lower().strip(".,!?;:'\"()[]{}") for token in text.split()]
+    words = normalized_tokens(text)
     word_count = len([word for word in words if word])
 
     score = 0.18
@@ -41,7 +40,7 @@ def heuristic_highlight_score(unit: dict, *, asset_duration_sec: float | None) -
         score += 0.14
         reasons.append("dense spoken idea")
 
-    hook_hits = sorted({word for word in words if word in HOOK_TERMS})
+    hook_hits = sorted(language_hook_hits(text))
     if hook_hits:
         score += min(0.18, 0.045 * len(hook_hits))
         reasons.append("hook language: " + ", ".join(hook_hits[:4]))
@@ -67,7 +66,7 @@ def heuristic_highlight_score(unit: dict, *, asset_duration_sec: float | None) -
             score -= 0.03
 
     # Penalize units that look like transcription fragments.
-    if text and text[-1] not in ".!?":
+    if text and not complete_sentence(text):
         score -= 0.04
     if word_count < 4:
         score -= 0.15

@@ -180,3 +180,17 @@ only through explicit user decisions, and never fabricate missing speech.
   cannot create extra evidence. This remains sample-based, not dense tracking.
 - Added deterministic sampling and crop safety scenarios. Real procedural
   continuity and moving-subject quality remain device/fixture acceptance gates.
+
+## Sixteenth implementation batch
+- Shared Unicode-aware text ranking keeps Indic combining marks, normalizes
+  canonical equivalents, recognizes regional/selected Roman-script hook words,
+  and respects Indic sentence endings. Hooks are token matches, not arbitrary
+  substring matches. Repeated terms contribute to spoken density but not
+  distinct-message similarity.
+- Regional-language translation rejects obviously untranslated Latin-only
+  sentences while allowing short names, numbers and loanwords. Native script
+  is the current output default; Romanized output requires a separate policy.
+- Added 54 no-credit multilingual contract scenarios, including all 36
+  UI/output-language pairs. These do not measure live model understanding,
+  pronunciation, naturalness, or rendered font layout. Native speakers and
+  actual media remain required for those acceptance gates.
