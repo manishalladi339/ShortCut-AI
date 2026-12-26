@@ -50,6 +50,13 @@ def source_caption_cues(*, record, source_ranges, timeline_start, ticks_per_seco
             start = max(cursor, cursor + round(group[0][0]*tps)-source_tick)
             end = min(part_end, cursor + round(max(row[1] for row in group)*tps)-source_tick)
             text = " ".join(row[2] for row in group)
+            spans=[]
+            if quality=="provider_word_timestamps":
+                for row in group:
+                    wa=max(cursor,cursor+round(row[0]*tps)-source_tick)
+                    wb=min(part_end,cursor+round(row[1]*tps)-source_tick)
+                    if wb>wa:
+                        spans.append({"start":wa,"end":wb,"text":row[2]})
             if cues and cues[-1]["start"] >= cursor:
                 previous = cues[-1]
                 previous_end = previous["start"] + previous["duration"]
@@ -61,13 +68,18 @@ def source_caption_cues(*, record, source_ranges, timeline_start, ticks_per_seco
                     if end > cursor and len(combined) <= 500:
                         previous["text"] = combined
                         previous["duration"] = max(previous_end, end)-previous["start"]
+                        if "measured_word_spans" in previous and len(spans)==len(group):
+                            previous["measured_word_spans"].extend(spans)
+                        else:
+                            previous.pop("measured_word_spans",None)
                         return
                     start = max(start, previous_end)
             if granularity == "word" and (len(text.split()) != 1 or end <= start):
                 raise ValueError("Cannot display an individual measured word without guessing timing")
             if end > start and 0 < len(text) <= 500:
                 cues.append({"start": start, "duration": end-start, "text": text,
-                             "speaker": group[0][3], "timing_quality": quality})
+                             "speaker": group[0][3], "timing_quality": quality,
+                             **({"measured_word_spans":spans} if spans and len(spans)==len(group) else {})})
 
         if words:
             group = []
