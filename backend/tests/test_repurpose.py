@@ -268,3 +268,16 @@ def test_batch_narration_uses_measured_caption_pipeline_and_preserves_disclosure
     assert any(c["style"]["source"] == "voiceover_disclosure" for c in seq["captions"])
     assert inspect_requirements(operations=reel_operations(seq), body=body,
                                 ticks_per_second=1000)["status"] == "passed"
+
+
+def test_explicit_no_music_clears_selected_asset_and_unselected_music_clarifies():
+    from fastapi import HTTPException
+    selected = CreateAIEditPlanRequest(music_asset_id="owned")
+    assert apply_brief(selected, json.dumps({"objective": "No background music",
+                                             "use_selected_music": False})).music_asset_id is None
+    assert apply_brief(selected, json.dumps({"objective": "Use the music",
+                                             "use_selected_music": True})).music_asset_id == "owned"
+    with pytest.raises(HTTPException) as error:
+        apply_brief(CreateAIEditPlanRequest(), json.dumps({"objective": "Add music",
+                                                          "use_selected_music": True}))
+    assert error.value.detail["error"]["code"] == "ai.clarification_required"
