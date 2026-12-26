@@ -78,7 +78,7 @@ def apply_brief(body: CreateAIEditPlanRequest, content: str) -> CreateAIEditPlan
             updates["required_visual_action"]=action.strip()
         cleanup = data.get("audio_cleanup")
         if cleanup is not None:
-            if cleanup not in ("off", "light", "strong"):
+            if cleanup not in ("off", "light", "strong", "isolate_voice"):
                 raise ValueError("Invalid audio cleanup mode")
             updates["audio_cleanup"] = cleanup
         strategy = data.get("story_strategy")
@@ -137,8 +137,8 @@ async def interpret_creation(body: CreateAIEditPlanRequest, context: list[dict])
         "Uploading a reference alone never authorizes a color change. "
         "audio_cleanup (light only when explicitly asked to reduce background noise or clean recorded audio; "
         "strong only when explicitly asking for strong noise reduction; off if asked to keep audio untouched; "
-        "null otherwise). This supports steady noise and rumble reduction, not removing individual voices, "
-        "music, clipping or strong echo. Ask for clarification if those unsupported requirements are essential. "
+        "isolate_voice only if explicitly requesting separation of voice/vocals from background music or accompaniment; "
+        "null otherwise). Voice isolation is experimental, requires a locally provisioned model, and cannot guarantee perfect isolation or distinguish individual speakers. Light/strong only reduce steady noise and rumble. Ask for clarification for clipping, strong echo, or perfect separation. "
         "required_visual_action (a short specific visible action, including its relevant object or subject, ONLY when the creator explicitly asks to use footage showing that action and exclude all other footage; otherwise null). This invokes strict sampled action verification, not ordinary semantic ranking. If the user wants multiple reels or preserve-all/source speaker filtering combined with action-only selection, ask for a separate single edit. Do not use this field for a general recipe/tutorial/story goal. "
         "story_strategy (process for clearly sequential cooking recipes, tutorials, demonstrations, "
         "or other procedures where source order and silent actions matter; speech for spoken highlights; "
