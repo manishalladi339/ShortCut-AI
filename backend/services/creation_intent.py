@@ -10,21 +10,29 @@ from fastapi import HTTPException
 from core.config import settings
 from models.ai_plan import CreateAIEditPlanRequest, MAX_REPURPOSE_REELS
 from services.ai_meter import reserve_call, record_response
+from services.model_json import strict_json_object
 
 
 def apply_brief(body: CreateAIEditPlanRequest, content: str) -> CreateAIEditPlanRequest:
     try:
-        data = json.loads(content)
-        if not isinstance(data, dict):
-            raise ValueError("Expected a JSON object")
+        data = strict_json_object(content)
+        allowed = {"objective","clarification","reel_count","target_duration_sec",
+                   "include_captions","remove_dead_air","smart_reframe","music_ducking",
+                   "reference_color_grading","audio_cleanup","story_strategy","output_languages"}
+        if set(data)-allowed:
+            raise ValueError("Unknown editing requirement")
         question = data.get("clarification")
+        if question is not None and not isinstance(question,str):
+            raise ValueError("Invalid clarification")
         if isinstance(question, str) and question.strip():
             raise HTTPException(422, detail={"error": {"code": "ai.clarification_required", "message": question.strip()[:400]}})
         updates = {}
         objective = data.get("objective")
         if not isinstance(objective, str) or not objective.strip():
             raise ValueError("Missing objective")
-        updates["objective"] = objective.strip()[:2000]
+        if len(objective.strip())>2000:
+            raise ValueError("Objective exceeds supported length")
+        updates["objective"] = objective.strip()
         count = data.get("reel_count")
         if count is not None:
             if type(count) is not int or count < 1:

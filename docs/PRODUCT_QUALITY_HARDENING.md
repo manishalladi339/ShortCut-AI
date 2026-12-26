@@ -194,3 +194,13 @@ only through explicit user decisions, and never fabricate missing speech.
   UI/output-language pairs. These do not measure live model understanding,
   pronunciation, naturalness, or rendered font layout. Native speakers and
   actual media remain required for those acceptance gates.
+
+## Seventeenth implementation batch
+- Added strict model JSON boundaries: duplicate fields, unknown editing
+  fields and nonfinite constants are rejected rather than silently interpreted.
+- Added 30 human-authored multilingual creation acceptance cases with expected
+  structured requirements and explicit clarification outcomes. Offline scorer
+  reports pass/fail/not-run per locale; missing predictions never count as passes.
+- Fixture self-tests validate the contract, not the model. Real predictions
+  must be collected separately with an approved API budget and representative
+  media; subjective editorial review and native-speaker review remain required.

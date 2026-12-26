@@ -12,6 +12,7 @@ import httpx
 
 from core.config import settings
 from services.ai_meter import reserve_call, record_response
+from services.model_json import strict_json_object
 
 LANGUAGES = {
     "en": "English", "hi": "Hindi", "te": "Telugu", "ta": "Tamil",
@@ -21,7 +22,9 @@ LANGUAGES = {
 
 def parse_interpretation(content: str) -> tuple[str, str]:
     try:
-        payload = json.loads(content)
+        payload = strict_json_object(content)
+        if set(payload)!={"instruction","interpretation"}:
+            raise ValueError("Unknown interpretation field")
         normalized = payload["instruction"]
         explanation = payload["interpretation"]
         if not isinstance(normalized, str) or not isinstance(explanation, str):
@@ -88,8 +91,8 @@ async def interpret_edit(instruction: str, locale: str, *, context: dict | None 
             await record_response(ticket, response, model=model)
             response.raise_for_status()
             content = response.json()["choices"][0]["message"]["content"]
-        data = json.loads(content)
-        if isinstance(data, dict) and data.get('instruction') == '' and isinstance(data.get('interpretation'), str):
+        data = strict_json_object(content)
+        if set(data)=={"instruction","interpretation"} and data.get('instruction') == '' and isinstance(data.get('interpretation'), str) and data["interpretation"].strip():
             from fastapi import HTTPException
             raise HTTPException(422, detail={"error": {"code": "ai.clarification_required", "message": data['interpretation'][:400]}})
         return parse_interpretation(content)

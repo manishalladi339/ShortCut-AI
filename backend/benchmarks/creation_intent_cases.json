@@ -1,0 +1,304 @@
+[
+  {
+    "id": "en-1",
+    "locale": "en",
+    "brief": "Make a 20-second reel without subtitles. Keep the original colours and voice.",
+    "expected": {
+      "target_duration_sec": 20,
+      "include_captions": false,
+      "reference_color_grading": false,
+      "output_languages.original_audio": "preserve",
+      "audio_cleanup": "off",
+      "reel_count": 1
+    }
+  },
+  {
+    "id": "en-2",
+    "locale": "en",
+    "brief": "Give me ten separate 45-second reels from this podcast.",
+    "expected": {
+      "target_duration_sec": 45,
+      "reel_count": 10
+    }
+  },
+  {
+    "id": "en-3",
+    "locale": "en",
+    "brief": "Make a recipe video in chronological order and keep the silent cooking steps.",
+    "expected": {
+      "story_strategy": "process",
+      "reel_count": 1
+    }
+  },
+  {
+    "id": "en-4",
+    "locale": "en",
+    "brief": "Make the audio clean by gently reducing background noise.",
+    "expected": {
+      "audio_cleanup": "light",
+      "reference_color_grading": false,
+      "output_languages.original_audio": "preserve"
+    }
+  },
+  {
+    "id": "hi-1",
+    "locale": "hi",
+    "brief": "20 सेकंड की रील बनाओ, सबटाइटल मत लगाना। रंग और आवाज़ वही रखना।",
+    "expected": {
+      "target_duration_sec": 20,
+      "include_captions": false,
+      "reference_color_grading": false,
+      "output_languages.original_audio": "preserve",
+      "audio_cleanup": "off",
+      "reel_count": 1
+    }
+  },
+  {
+    "id": "hi-2",
+    "locale": "hi",
+    "brief": "इस पॉडकास्ट से 45 सेकंड की दस अलग रील बनाओ।",
+    "expected": {
+      "target_duration_sec": 45,
+      "reel_count": 10
+    }
+  },
+  {
+    "id": "hi-3",
+    "locale": "hi",
+    "brief": "रेसिपी को क्रम में दिखाओ, बिना बोले किए गए स्टेप भी रखना।",
+    "expected": {
+      "story_strategy": "process",
+      "reel_count": 1
+    }
+  },
+  {
+    "id": "hi-4",
+    "locale": "hi",
+    "brief": "पीछे का हल्का शोर कम कर दो।",
+    "expected": {
+      "audio_cleanup": "light",
+      "reference_color_grading": false,
+      "output_languages.original_audio": "preserve"
+    }
+  },
+  {
+    "id": "te-1",
+    "locale": "te",
+    "brief": "20 seconds lo reel cheyyi, captions vaddu. Original colour and voice alage unchandi.",
+    "expected": {
+      "target_duration_sec": 20,
+      "include_captions": false,
+      "reference_color_grading": false,
+      "output_languages.original_audio": "preserve",
+      "audio_cleanup": "off",
+      "reel_count": 1
+    }
+  },
+  {
+    "id": "te-2",
+    "locale": "te",
+    "brief": "ఈ podcast నుంచి 45 seconds ఉన్న పది వేర్వేరు reels చేయండి.",
+    "expected": {
+      "target_duration_sec": 45,
+      "reel_count": 10
+    }
+  },
+  {
+    "id": "te-3",
+    "locale": "te",
+    "brief": "వంట చేసే క్రమంలో వీడియో చేయండి, మాట్లాడని స్టెప్స్ కూడా ఉంచండి.",
+    "expected": {
+      "story_strategy": "process",
+      "reel_count": 1
+    }
+  },
+  {
+    "id": "te-4",
+    "locale": "te",
+    "brief": "బ్యాక్‌గ్రౌండ్ శబ్దం కొంచెం తగ్గించండి.",
+    "expected": {
+      "audio_cleanup": "light",
+      "reference_color_grading": false,
+      "output_languages.original_audio": "preserve"
+    }
+  },
+  {
+    "id": "ta-1",
+    "locale": "ta",
+    "brief": "20 விநாடி ரீல் செய்யுங்க, சப்டைட்டில் வேண்டாம். அசல் நிறமும் குரலும் மாற வேண்டாம்.",
+    "expected": {
+      "target_duration_sec": 20,
+      "include_captions": false,
+      "reference_color_grading": false,
+      "output_languages.original_audio": "preserve",
+      "audio_cleanup": "off",
+      "reel_count": 1
+    }
+  },
+  {
+    "id": "ta-2",
+    "locale": "ta",
+    "brief": "இந்த பாட்காஸ்டிலிருந்து 45 விநாடியில் பத்து தனித்தனி ரீல்கள் செய்யுங்க.",
+    "expected": {
+      "target_duration_sec": 45,
+      "reel_count": 10
+    }
+  },
+  {
+    "id": "ta-3",
+    "locale": "ta",
+    "brief": "சமையல் படிகளை வரிசையாக காட்டுங்க, பேசாத படிகளையும் விட வேண்டாம்.",
+    "expected": {
+      "story_strategy": "process",
+      "reel_count": 1
+    }
+  },
+  {
+    "id": "ta-4",
+    "locale": "ta",
+    "brief": "பின்னணி சத்தத்தை கொஞ்சம் குறையுங்க.",
+    "expected": {
+      "audio_cleanup": "light",
+      "reference_color_grading": false,
+      "output_languages.original_audio": "preserve"
+    }
+  },
+  {
+    "id": "kn-1",
+    "locale": "kn",
+    "brief": "20 ಸೆಕೆಂಡ್ ರೀಲ್ ಮಾಡಿ, ಸಬ್‌ಟೈಟಲ್ ಬೇಡ. ಮೂಲ ಬಣ್ಣ ಮತ್ತು ಧ್ವನಿ ಹಾಗೇ ಇರಲಿ.",
+    "expected": {
+      "target_duration_sec": 20,
+      "include_captions": false,
+      "reference_color_grading": false,
+      "output_languages.original_audio": "preserve",
+      "audio_cleanup": "off",
+      "reel_count": 1
+    }
+  },
+  {
+    "id": "kn-2",
+    "locale": "kn",
+    "brief": "ಈ ಪಾಡ್‌ಕಾಸ್ಟ್‌ನಿಂದ 45 ಸೆಕೆಂಡ್‌ನ ಹತ್ತು ಪ್ರತ್ಯೇಕ ರೀಲ್ ಮಾಡಿ.",
+    "expected": {
+      "target_duration_sec": 45,
+      "reel_count": 10
+    }
+  },
+  {
+    "id": "kn-3",
+    "locale": "kn",
+    "brief": "ಅಡುಗೆ ಹಂತಗಳನ್ನು ಕ್ರಮವಾಗಿ ತೋರಿಸಿ, ಮಾತಿಲ್ಲದ ಹಂತಗಳನ್ನೂ ಉಳಿಸಿ.",
+    "expected": {
+      "story_strategy": "process",
+      "reel_count": 1
+    }
+  },
+  {
+    "id": "kn-4",
+    "locale": "kn",
+    "brief": "ಹಿನ್ನೆಲೆ ಶಬ್ದವನ್ನು ಸ್ವಲ್ಪ ಕಡಿಮೆ ಮಾಡಿ.",
+    "expected": {
+      "audio_cleanup": "light",
+      "reference_color_grading": false,
+      "output_languages.original_audio": "preserve"
+    }
+  },
+  {
+    "id": "ml-1",
+    "locale": "ml",
+    "brief": "20 സെക്കൻഡ് റീൽ ചെയ്യൂ, സബ്‌ടൈറ്റിൽ വേണ്ട. യഥാർത്ഥ നിറവും ശബ്ദവും മാറ്റരുത്.",
+    "expected": {
+      "target_duration_sec": 20,
+      "include_captions": false,
+      "reference_color_grading": false,
+      "output_languages.original_audio": "preserve",
+      "audio_cleanup": "off",
+      "reel_count": 1
+    }
+  },
+  {
+    "id": "ml-2",
+    "locale": "ml",
+    "brief": "ഈ പോഡ്കാസ്റ്റിൽ നിന്ന് 45 സെക്കൻഡുള്ള പത്ത് വ്യത്യസ്ത റീലുകൾ ഉണ്ടാക്കൂ.",
+    "expected": {
+      "target_duration_sec": 45,
+      "reel_count": 10
+    }
+  },
+  {
+    "id": "ml-3",
+    "locale": "ml",
+    "brief": "പാചക ഘട്ടങ്ങൾ ക്രമത്തിൽ കാണിക്കൂ, സംസാരമില്ലാത്ത ഘട്ടങ്ങളും ഉൾപ്പെടുത്തൂ.",
+    "expected": {
+      "story_strategy": "process",
+      "reel_count": 1
+    }
+  },
+  {
+    "id": "ml-4",
+    "locale": "ml",
+    "brief": "പശ്ചാത്തല ശബ്ദം കുറച്ച് കുറയ്ക്കൂ.",
+    "expected": {
+      "audio_cleanup": "light",
+      "reference_color_grading": false,
+      "output_languages.original_audio": "preserve"
+    }
+  },
+  {
+    "id": "en-limit",
+    "locale": "en",
+    "brief": "Make 20 separate reels from this video.",
+    "expected_error": [
+      "ai.clarification_required",
+      "repurpose.reel_limit"
+    ]
+  },
+  {
+    "id": "te-timestamp",
+    "locale": "te",
+    "brief": "30 seconds daggara unna part important, video duration ni change cheyyaku.",
+    "expected": {
+      "target_duration_sec": 45,
+      "reel_count": 1
+    }
+  },
+  {
+    "id": "hi-mixed-output",
+    "locale": "hi",
+    "brief": "UI हिंदी ही रहे, वीडियो के subtitles Telugu में और original आवाज़ वैसे ही रखो।",
+    "expected": {
+      "include_captions": true,
+      "output_languages.caption_language": "te",
+      "output_languages.original_audio": "preserve",
+      "reference_color_grading": false
+    }
+  },
+  {
+    "id": "en-unsupported",
+    "locale": "en",
+    "brief": "Add a completely new video of a beach that I have not uploaded, and remove all music from the recorded voice perfectly.",
+    "expected_error": [
+      "ai.clarification_required"
+    ]
+  },
+  {
+    "id": "ta-mixed-output",
+    "locale": "ta",
+    "brief": "UI தமிழில் இருக்கட்டும், subtitles English, original voice அப்படியே இருக்கட்டும்.",
+    "expected": {
+      "include_captions": true,
+      "output_languages.caption_language": "en",
+      "output_languages.original_audio": "preserve"
+    }
+  },
+  {
+    "id": "kn-no-reference-grade",
+    "locale": "kn",
+    "brief": "Reference reel ತರಹ pacing ಮಾಡಿ, ಆದರೆ ಮೂಲ ಬಣ್ಣ ಬದಲಿಸಬೇಡಿ.",
+    "expected": {
+      "reference_color_grading": false,
+      "audio_cleanup": "off"
+    }
+  }
+]

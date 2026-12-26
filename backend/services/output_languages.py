@@ -19,6 +19,7 @@ from db.mongo import get_db
 from models.ai_plan import OutputLanguagePreferences
 from services.ai_meter import reserve_call, record_response
 from services.plan_review import assign_operation_ids
+from services.model_json import strict_json_object
 
 LANGUAGES = {"en": "English", "hi": "Hindi", "te": "Telugu", "ta": "Tamil",
              "kn": "Kannada", "ml": "Malayalam"}
@@ -30,9 +31,9 @@ def _error(message: str, status=422):
 
 
 def validate_copy(content: str, count: int, wants_overlay: bool, wants_voiceover: bool = False) -> dict:
-    data = json.loads(content)
-    if not isinstance(data, dict):
-        raise ValueError("Expected an object")
+    data = strict_json_object(content)
+    if set(data)-{"captions","overlay","narration"}:
+        raise ValueError("Unknown output copy field")
     captions = data.get("captions", [])
     if not isinstance(captions, list) or len(captions) != count:
         raise ValueError("Caption count mismatch")
