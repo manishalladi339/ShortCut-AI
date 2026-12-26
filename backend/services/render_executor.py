@@ -29,6 +29,7 @@ from core.config import settings
 from models.render_plan import RenderPlan
 from services.audio_mastering import AudioMasteringError, master_audio
 from services.audio_cleanup import source_cleanup_filter
+from services.voice_isolation import isolate_clip, validate_budget, VoiceIsolationError
 from services.caption_rendering import build_ass_document
 from services.storage import materialize
 from services.media_probe import probe
@@ -408,6 +409,18 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                 else:
                     command.extend(["-i", str(source)])
 
+            isolated_inputs = {}
+            isolation_clips = [c for c in audio_clips if c.track_kind=="video" and c.volume>0 and c.metadata.get("audio_cleanup")=="isolate_voice"]
+            try:
+                validate_budget([_ticks_to_seconds(c.source_duration, plan.timebase_numerator, plan.timebase_denominator) for c in isolation_clips])
+                for idx,clip in enumerate(isolation_clips):
+                    start=_ticks_to_seconds(clip.source_start,plan.timebase_numerator,plan.timebase_denominator)
+                    duration=_ticks_to_seconds(clip.source_duration,plan.timebase_numerator,plan.timebase_denominator)
+                    stem=isolate_clip(source_paths[clip.source_storage_key],start,duration,root/f"isolated-{idx}")
+                    isolated_inputs[clip.clip_id]=2+len(clip_input_index)+idx
+                    command.extend(["-i",str(stem)])
+            except (VoiceIsolationError,OSError,ValueError) as exc:
+                raise RenderExecutionError(str(exc)) from exc
             source_seconds = perf_counter() - source_started
             if any(not dolby_base_compatible(meta) for meta in source_colors.values()):
                 raise RenderExecutionError("This Dolby Vision source has no supported tagged base layer. Convert it to standard HLG, HDR10 or SDR before editing; no incorrect color conversion was applied.")
@@ -584,6 +597,10 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                     denominator=plan.timebase_denominator,
                     clip_duration_sec=target_duration,
                 )
+                if clip.clip_id in isolated_inputs:
+                    input_index=isolated_inputs[clip.clip_id]
+                    source_start=0.0
+                    cleanup_count+=1
                 audio_filter = (
                     f"[{input_index}:a]"
                     f"atrim=start={source_start:.6f}:duration={source_duration:.6f},"
@@ -759,6 +776,7 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
         "ducked_audio_source_count": len(ducked_audio),
         "caption_count": len(plan.captions),
         "audio_cleanup_source_count": cleanup_count,
+        "voice_isolation_source_count": len(isolated_inputs),
         "audio_mastering": audio_mastering,
         "color_policy":render_color_policy,
         "performance": {"unique_source_count": len(source_paths),
