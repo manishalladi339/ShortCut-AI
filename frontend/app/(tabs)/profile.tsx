@@ -4,6 +4,7 @@ import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Button } from "@/src/components/ui/Button";
+import AIConsent from "@/src/components/AIConsent";
 import { useLocale } from "@/src/store/locale";
 import { useAuth } from "@/src/store/auth";
 import { colors, radius, spacing, typography } from "@/src/theme";
@@ -94,6 +95,7 @@ export default function Profile() {
           <Row icon="help-circle" label={t("support")} testID="profile-help-row" onPress={openSupport} />
           <Row icon="shield-checkmark" label={t("privacy")} testID="profile-privacy-row" onPress={() => router.push("/legal/privacy" as any)} />
           <Row icon="document-text" label={t("terms")} testID="profile-terms-row" onPress={() => router.push("/legal/terms" as any)} />
+          <AIConsent userId={user.id} showGranted/>
         </View>
 
         <View style={{ paddingHorizontal: spacing.screenPadding, marginTop: spacing.xl }}>
