@@ -61,8 +61,27 @@ def probe(path: Path) -> dict[str, Any]:
     if duration is None:
         duration = _float((video or audio or {}).get("duration"))
 
+    # FFprobe exposes Dolby Vision configuration in stream side data.
+    # Store only bounded profile/compatibility metadata, not private tags.
+    dolby=None
+    for side in (video or {}).get("side_data_list") or []:
+        if isinstance(side,dict) and ("DOVI" in str(side.get("side_data_type","")).upper()
+                                     or "dv_profile" in side):
+            dolby={}
+            for key in ("dv_profile","dv_level","rpu_present_flag","el_present_flag",
+                        "bl_present_flag","dv_bl_signal_compatibility_id"):
+                try:
+                    value=int(side[key])
+                    if 0<=value<=255:
+                        dolby[key]=value
+                except (KeyError,ValueError,TypeError):
+                    continue
+            break
+    if dolby is None and str((video or {}).get("codec_tag_string") or "").lower() in {"dvhe","dvh1","dvav","dva1"}:
+        dolby={}
     return {
         "duration_sec": duration,
+        **({"dolby_vision":dolby} if dolby is not None else {}),
         "width": (video or {}).get("width"),
         "height": (video or {}).get("height"),
         "video_codec": (video or {}).get("codec_name"),
