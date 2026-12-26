@@ -131,3 +131,17 @@ only through explicit user decisions, and never fabricate missing speech.
 - Expo SDK55 audio dependency and microphone usage description added. SDK58
   local install and permission, interruption, accent and code-mix device tests
   remain mandatory. Cloud provider retention is governed separately.
+
+## Twelfth implementation batch
+- Native files of 16 MiB or more use durable 8 MiB parts when a native file
+  hash is available. Re-select the same file in the same project to recover
+  its pending session, including after restarting the app. Individual failed
+  parts restart, not the whole file. Small files and browser uploads retain
+  single-part transfer.
+- Owner-authenticated part endpoints enforce exact lengths, immutable part
+  checksums, final file MD5 and an assembly lease. No partial upload may
+  enter media processing. Existing storage backend supports staging objects;
+  final assembly uses temporary disk and requires capacity for the source.
+- No direct S3 multipart acceleration or background-app resume is claimed.
+  Automatic abandoned-session cleanup, concurrency/load testing, SDK58
+  physical validation and cloud storage cost benchmarking remain pending.

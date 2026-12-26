@@ -114,7 +114,7 @@ export default function CreateVideo() {
     const prepared=await prepareMedia(file);
     if(prepared.size>150*1024*1024)throw new Error(t("referenceSize"));
     const ticket=await assetsApi.presign({filename:file.name,mime_type:file.mime,kind:"video",
-      size_bytes:prepared.size,project_id:projectId,purpose:"reference",reference_rights_confirmed:true});
+      size_bytes:prepared.size,project_id:projectId,purpose:"reference",reference_rights_confirmed:true,resume_md5:prepared.resumeMD5});
     try{
       const asset=await uploadAndConfirm(prepared,ticket,setUploadProgress);
       if(asset.processing_job_id)await waitJob(asset.processing_job_id);
@@ -126,7 +126,7 @@ export default function CreateVideo() {
       // Do not delete a reference whose confirmation succeeded before a
       // network interruption; it remains in the library for recovery.
       const recovered=await assetsApi.get(ticket.asset_id).catch(()=>null);
-      if(recovered?.upload_status==="pending")await assetsApi.remove(ticket.asset_id).catch(()=>{});
+      if(recovered?.upload_status==="pending"&&!ticket.resumable)await assetsApi.remove(ticket.asset_id).catch(()=>{});
       throw e;
     }
   }
@@ -203,7 +203,7 @@ export default function CreateVideo() {
             setPicked(old=>old.filter(x=>x.uri!==file.uri));
             continue;
           }
-          if(Date.parse(ticket.expires_at)<=Date.now()){
+          if(!ticket.resumable&&Date.parse(ticket.expires_at)<=Date.now()){
             // Expired single-part ticket: restart this file, not all files.
             const old=await assetsApi.get(ticket.asset_id).catch(()=>null);
             if(old?.upload_status==="pending")await assetsApi.remove(ticket.asset_id);
@@ -212,7 +212,7 @@ export default function CreateVideo() {
           }
         }
         if(!ticket){
-          ticket=await assetsApi.presign({filename:file.name,mime_type:file.mime,kind:file.kind,size_bytes:prepared.size,project_id:projectId});
+          ticket=await assetsApi.presign({filename:file.name,mime_type:file.mime,kind:file.kind,size_bytes:prepared.size,project_id:projectId,resume_md5:prepared.resumeMD5});
           uploadTickets.current.set(key,ticket);
         }
         await uploadAndConfirm(prepared,ticket,setUploadProgress);

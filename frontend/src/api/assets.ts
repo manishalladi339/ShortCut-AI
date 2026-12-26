@@ -37,6 +37,7 @@ export interface PresignResp {
   upload_headers: Record<string, string>;
   storage_key: string;
   expires_at: string;
+  resumable?: boolean;
 }
 
 export interface AssetListResp {
@@ -55,7 +56,10 @@ export const assetsApi = {
     tags?: string[];
     purpose?: "source" | "reference";
     reference_rights_confirmed?: boolean;
+    resume_md5?: string;
   }) => api<PresignResp>("/assets/presign-upload", { method: "POST", body }),
+  parts: (id: string) => api<{part_size:number;part_count:number;completed_parts:number[];status:string}>(`/assets/${id}/upload-parts`),
+  completeParts: (id:string) => api<{ok:true}>(`/assets/${id}/upload-parts/complete`,{method:"POST",body:{}}),
   confirm: (id: string) =>
     api<Asset>(`/assets/${id}/confirm`, { method: "POST", body: {} }),
   list: (

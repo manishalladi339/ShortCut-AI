@@ -16,6 +16,7 @@ class PresignUploadBody(BaseModel):
     tags: List[str] = Field(default_factory=list)
     purpose: Literal["source", "reference"] = "source"
     reference_rights_confirmed: bool = False
+    resume_md5: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
 
     @model_validator(mode="after")
     def validate_reference(self):
@@ -33,6 +34,7 @@ class PresignUploadOut(BaseModel):
     upload_headers: dict
     storage_key: str
     expires_at: datetime
+    resumable: bool = False
 
 
 class ConfirmUploadBody(BaseModel):

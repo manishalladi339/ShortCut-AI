@@ -1,9 +1,10 @@
 """Asset upload, processing and library routes."""
 import os
 import uuid
-from datetime import datetime
+import hashlib
+from datetime import datetime, timedelta
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from starlette.concurrency import run_in_threadpool
 
@@ -28,6 +29,7 @@ from services import job_service
 from services.rate_limit import enforce_rate_limit
 from services.storage import LocalStorage, get_storage
 from services.usage_limits import enforce_confirmed_upload_size, enforce_upload_limits
+from services.resumable_upload import PART_BYTES, part_count, part_size, part_key, part_prefix, assemble
 
 router = APIRouter(prefix="/assets", tags=["assets"])
 
@@ -48,7 +50,6 @@ async def presign_upload(
         limit=settings.UPLOAD_REQUEST_RATE_LIMIT,
         window_seconds=settings.EXPENSIVE_ACTION_RATE_WINDOW_SEC,
     )
-    await enforce_upload_limits(user_id=user["id"], requested_bytes=body.size_bytes)
     db = get_db()
     if body.project_id:
         project = await db.projects.find_one(
@@ -60,11 +61,24 @@ async def presign_upload(
                 detail={"error": {"code": "resource.not_found", "message": "Project not found"}},
             )
 
+    # A reselected identical file can resume its pending upload even after an
+    # app restart. Never match only the filename or expose another owner's data.
+    if body.resume_md5:
+        pending = await db.assets.find_one({"user_id":user["id"],"project_id":body.project_id,
+            "kind":body.kind.value,"purpose":body.purpose,"size_bytes":body.size_bytes,
+            "resume_md5":body.resume_md5,"upload_status":"pending","filename":body.filename})
+        if pending and pending.get("resumable"):
+            return PresignUploadOut(asset_id=pending["id"],upload_url="",upload_headers={},
+                storage_key=pending["storage_key"],expires_at=utc_now()+timedelta(hours=1),resumable=True)
+    await enforce_upload_limits(user_id=user["id"], requested_bytes=body.size_bytes)
     storage = get_storage()
     asset_id = str(uuid.uuid4())
     ext = os.path.splitext(body.filename)[1] or ""
     storage_key = storage.build_key(user["id"], body.kind.value, asset_id, ext)
-    upload_url, headers, expires_at = storage.presign_upload(storage_key, ttl_seconds=3600)
+    if body.resume_md5:
+        upload_url, headers, expires_at = "", {}, (utc_now()+timedelta(hours=1)).isoformat()
+    else:
+        upload_url, headers, expires_at = storage.presign_upload(storage_key, ttl_seconds=3600)
 
     now = utc_now()
     doc = {
@@ -94,6 +108,8 @@ async def presign_upload(
         "created_at": now,
         "updated_at": now,
     }
+    if body.resume_md5:
+        doc.update(resume_md5=body.resume_md5,resumable={"status":"receiving","parts":{}})
     await db.assets.insert_one(doc)
     return PresignUploadOut(
         asset_id=asset_id,
@@ -101,7 +117,118 @@ async def presign_upload(
         upload_headers=headers,
         storage_key=storage_key,
         expires_at=datetime.fromisoformat(expires_at),
+        resumable=bool(body.resume_md5),
     )
+
+
+async def _owned_resumable(asset_id: str, user_id: str):
+    doc = await get_db().assets.find_one({"id":asset_id,"user_id":user_id,"resume_md5":{"$exists":True}},{"_id":0})
+    if not doc or not doc.get("resume_md5") or not doc.get("resumable"):
+        raise HTTPException(404, detail="Resumable upload not found.")
+    return doc
+
+
+@router.get("/{asset_id}/upload-parts")
+async def upload_parts_status(asset_id: str, user: dict = Depends(get_current_user)):
+    doc = await _owned_resumable(asset_id,user["id"])
+    session = doc["resumable"]
+    return {"part_size":PART_BYTES,"part_count":part_count(doc["size_bytes"]),
+            "completed_parts":sorted(int(key[1:]) for key in session.get("parts",{})),
+            "status":session["status"]}
+
+
+@router.put("/{asset_id}/upload-parts/{index}")
+async def upload_part(asset_id: str, index: int, request: Request,
+                      user: dict = Depends(get_current_user)):
+    doc = await _owned_resumable(asset_id,user["id"])
+    if doc["upload_status"] != "pending" or doc["resumable"]["status"] != "receiving":
+        raise HTTPException(409, detail="Upload is not accepting parts.")
+    try:
+        expected = part_size(doc["size_bytes"],index)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
+    await enforce_rate_limit(scope="upload.parts",key=user["id"]+":"+asset_id,
+                             limit=3000,window_seconds=3600)
+    path_key = "resumable.parts.p"+str(index)
+    db = get_db()
+    storage = get_storage()
+    with TemporaryDirectory(prefix="shortcut-part-") as temp:
+        file = Path(temp)/"part"
+        size = 0
+        digest = hashlib.sha256()
+        with file.open("wb") as output:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > expected:
+                    raise HTTPException(413,detail="Part exceeds expected size.")
+                digest.update(chunk)
+                if chunk:
+                    await run_in_threadpool(output.write,chunk)
+        if size != expected:
+            raise HTTPException(400,detail="Part is incomplete; retry this part.")
+        checksum=digest.hexdigest()
+        existing=doc["resumable"].get("parts",{}).get("p"+str(index))
+        if existing:
+            if existing["sha256"]!=checksum:
+                raise HTTPException(409,detail="Part differs from the previously uploaded bytes.")
+            return {"index":index,"bytes":size}
+        key=part_key(doc,index,checksum)
+        await run_in_threadpool(storage.upload_file,key,file,"application/octet-stream")
+        update=await db.assets.update_one(
+            {"id":asset_id,"user_id":user["id"],"upload_status":"pending",
+             "resumable.status":"receiving",path_key:{"$exists":False}},
+            {"$set":{path_key:{"key":key,"sha256":checksum},"updated_at":utc_now()}})
+        if not update.modified_count:
+            current=await db.assets.find_one({"id":asset_id,"user_id":user["id"]},{"resumable":1})
+            part=((current or {}).get("resumable") or {}).get("parts",{}).get("p"+str(index))
+            if not part or part["key"]!=key:
+                await run_in_threadpool(storage.delete,key)
+                raise HTTPException(409,detail="Upload changed; refresh and retry.")
+    return {"index":index,"bytes":size}
+
+
+@router.post("/{asset_id}/upload-parts/complete")
+async def complete_upload_parts(asset_id: str, user: dict = Depends(get_current_user)):
+    doc=await _owned_resumable(asset_id,user["id"])
+    if doc["resumable"]["status"]=="ready":
+        return {"ok":True}
+    if len(doc["resumable"].get("parts",{}))!=part_count(doc["size_bytes"]):
+        raise HTTPException(409,detail="Some upload parts have not arrived.")
+    db=get_db()
+    now=utc_now()
+    token=str(uuid.uuid4())
+    claim=await db.assets.update_one(
+        {"id":asset_id,"user_id":user["id"],"upload_status":"pending",
+         "$or":[{"resumable.status":"receiving"},
+                {"resumable.status":"assembling","resumable.lease_until":{"$lt":now}}]},
+        {"$set":{"resumable.status":"assembling","resumable.lease_until":now+timedelta(minutes=30),
+                 "resumable.token":token}})
+    if not claim.modified_count:
+        raise HTTPException(409,detail="Upload is already being assembled. Try again shortly.")
+    selector={"id":asset_id,"user_id":user["id"],"resumable.token":token,"resumable.status":"assembling"}
+    storage=get_storage()
+    try:
+        with TemporaryDirectory(prefix="shortcut-assemble-") as temp:
+            destination=Path(temp)/"complete"
+            await run_in_threadpool(assemble,storage,doc,doc["resumable"]["parts"],destination)
+            await run_in_threadpool(storage.upload_file,doc["storage_key"],destination,doc["mime_type"])
+        updated=await db.assets.update_one(selector,{"$set":{"resumable.status":"ready","updated_at":utc_now()},
+                                                       "$unset":{"resumable.token":"","resumable.lease_until":""}})
+        if not updated.modified_count:
+            raise HTTPException(409,detail="Upload session changed. Refresh the project.")
+    except Exception as exc:
+        await db.assets.update_one(selector,{"$set":{"resumable.status":"receiving"},
+                                             "$unset":{"resumable.token":"","resumable.lease_until":""}})
+        if isinstance(exc,ValueError):
+            raise HTTPException(422,detail=str(exc)) from exc
+        raise
+    # Once ready, the durable final object is the source of truth. Cleanup is
+    # best-effort; normal asset deletion also removes the staging prefix.
+    try:
+        await run_in_threadpool(storage.delete_prefix,part_prefix(doc))
+    except Exception:
+        pass
+    return {"ok":True}
 
 
 @router.post("/{asset_id}/confirm", response_model=AssetOut)
@@ -118,6 +245,8 @@ async def confirm_upload(
             detail={"error": {"code": "resource.not_found", "message": "Asset not found"}},
         )
 
+    if doc.get("resumable") and doc["resumable"]["status"] != "ready":
+        raise HTTPException(400,detail={"error":{"code":"asset.incomplete_upload","message":"Finish the upload before confirming."}})
     storage = get_storage()
     if not storage.exists(doc["storage_key"]):
         raise HTTPException(
@@ -257,7 +386,11 @@ async def delete_asset(asset_id: str, user: dict = Depends(get_current_user)) ->
         )
 
     storage = get_storage()
+    if doc.get("resumable",{}).get("status")=="assembling" and (doc["resumable"].get("lease_until") or utc_now())>utc_now():
+        raise HTTPException(409,detail="The upload is being assembled. Try again shortly.")
     storage.delete(doc["storage_key"])
+    if doc.get("resumable"):
+        storage.delete_prefix(part_prefix(doc))
     storage.delete_prefix(f"users/{user['id']}/derived/{asset_id}/")
     await db.jobs.delete_many({"asset_id": asset_id, "user_id": user["id"]})
     await db.assets.delete_one({"id": asset_id, "user_id": user["id"]})

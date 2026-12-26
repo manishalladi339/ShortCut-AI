@@ -103,3 +103,18 @@ export async function transcribeVoiceFile(uri:string,projectId?:string):Promise<
   if(typeof data.text!=="string"||!data.text.trim())throw new Error("No instruction was recognised.");
   return data;
 }
+
+/** Authenticated, bounded native upload part; only retry a rejected auth token. */
+export async function sendUploadPart(assetId:string,index:number,uri:string):Promise<void>{
+  const fs=await import("expo-file-system/legacy");
+  const url=BASE+"/assets/"+encodeURIComponent(assetId)+"/upload-parts/"+index;
+  const send=async()=>{
+    const token=await getToken();
+    if(!token)throw new Error("Sign in before uploading.");
+    return fs.uploadAsync(url,uri,{httpMethod:"PUT",uploadType:fs.FileSystemUploadType.BINARY_CONTENT,
+      headers:{"Authorization":"Bearer "+token,"Content-Type":"application/octet-stream"}});
+  };
+  let response=await send();
+  if(response.status===401&&await refreshOnce())response=await send();
+  if(response.status<200||response.status>=300)throw new Error("Upload part failed. Retry to continue from completed parts.");
+}

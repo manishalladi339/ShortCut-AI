@@ -2,9 +2,10 @@
 import { Platform, Linking } from "react-native";
 import { assetsApi, uploadBinary, type Asset, type PresignResp } from "./assets";
 import type { ExportArtifact } from "./exports";
+import { sendUploadPart } from "./client";
 
 type LocalFile = { uri: string; name: string; mime: string; kind: "video" | "image" };
-type PreparedFile = { size: number; put: (ticket: PresignResp, progress?: (fraction: number) => void) => Promise<void> };
+type PreparedFile = { size: number; resumeMD5?: string; put: (ticket: PresignResp, progress?: (fraction: number) => void) => Promise<void> };
 export async function prepareMedia(file: LocalFile): Promise<PreparedFile> {
   if (Platform.OS === "web") {
     const response = await fetch(file.uri);
@@ -21,7 +22,14 @@ export async function prepareMedia(file: LocalFile): Promise<PreparedFile> {
   const info = await fs.getInfoAsync(file.uri);
   if (!info.exists || info.isDirectory || !info.size) throw new Error("Media file is missing or empty");
   const size = info.size;
-  return {size, put: async (ticket,progress) => {
+  const modern=await import("expo-file-system");
+  const source=new modern.File(file.uri);
+  const resumeMD5=size>=16*1024*1024?source.md5?.toLowerCase():undefined;
+  return {size, resumeMD5:resumeMD5??undefined, put: async (ticket,progress) => {
+    if(ticket.resumable){
+      await uploadParts(source,ticket,size,progress);
+      return;
+    }
     const task = fs.createUploadTask(ticket.upload_url,file.uri,{
       httpMethod:"PUT",uploadType:fs.FileSystemUploadType.BINARY_CONTENT,
       headers:ticket.upload_headers,sessionType:fs.FileSystemSessionType.BACKGROUND,
@@ -31,6 +39,38 @@ export async function prepareMedia(file: LocalFile): Promise<PreparedFile> {
       throw new Error("Upload did not complete. Please retry.");
     }
   }};
+}
+
+async function uploadParts(source:import("expo-file-system").File,ticket:PresignResp,size:number,
+  progress?: (fraction:number)=>void){
+  const modern=await import("expo-file-system");
+  const status=await assetsApi.parts(ticket.asset_id);
+  if(status.status==="ready"){progress?.(1);return;}
+  if(status.status==="assembling"){await assetsApi.completeParts(ticket.asset_id);progress?.(1);return;}
+  if(status.part_size<1||status.part_size>16*1024*1024||status.part_count!==Math.ceil(size/status.part_size))
+    throw new Error("Invalid upload session.");
+  const done=new Set(status.completed_parts);
+  const length=(i:number)=>Math.min(status.part_size,size-i*status.part_size);
+  let sent=[...done].reduce((n,i)=>n+length(i),0);
+  progress?.(sent/size);
+  const handle=source.open();
+  try{
+    for(let i=0;i<status.part_count;i++){
+      if(done.has(i))continue;
+      const count=length(i);
+      handle.offset=i*status.part_size;
+      const bytes=handle.readBytes(count);
+      if(bytes.length!==count)throw new Error("The selected file changed during upload.");
+      const part=new modern.File(modern.Paths.cache,"shortcut-part-"+ticket.asset_id+"-"+i+"-"+Date.now());
+      try{
+        part.create({overwrite:true});
+        part.write(bytes);
+        await sendUploadPart(ticket.asset_id,i,part.uri);
+      }finally{try{if(part.exists)part.delete();}catch{}}
+      sent+=count;progress?.(sent/size);
+    }
+  }finally{handle.close();}
+  await assetsApi.completeParts(ticket.asset_id);
 }
 
 /** Recover a successful PUT even if the response or confirmation was lost. */

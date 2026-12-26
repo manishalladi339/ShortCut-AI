@@ -195,3 +195,38 @@ def test_partial_upload_cannot_be_confirmed_and_full_retry_recovers(api_url, bas
     confirmation=session.post(f"{api_url}/assets/{ticket['asset_id']}/confirm",headers=headers,json={})
     assert confirmation.status_code==200,confirmation.text
     assert confirmation.json()["size_bytes"]==9
+
+
+
+def test_resumable_upload_recovers_completed_parts_and_checks_full_file(api_url, session, fresh_user):
+    import hashlib
+    from services.resumable_upload import PART_BYTES
+    headers=fresh_user["auth_headers"]
+    first=b"a"*PART_BYTES
+    tail=b"last chunk"
+    data=first+tail
+    payload={"filename":"TEST_resume.mp4","kind":"video","mime_type":"video/mp4",
+             "size_bytes":len(data),"resume_md5":hashlib.md5(data).hexdigest()}
+    start=session.post(f"{api_url}/assets/presign-upload",json=payload,headers=headers)
+    assert start.status_code==201,start.text
+    ticket=start.json()
+    assert ticket["resumable"] and not ticket["upload_url"]
+    base=f"{api_url}/assets/{ticket['asset_id']}"
+    parts=base+"/upload-parts"
+    assert session.put(parts+"/0",headers=headers,data=first,timeout=60).status_code==200
+    assert session.get(parts,headers=headers).json()["completed_parts"]==[0]
+    reopened=session.post(f"{api_url}/assets/presign-upload",headers=headers,json=payload)
+    assert reopened.json()["asset_id"]==ticket["asset_id"]
+    assert session.post(parts+"/complete",headers=headers,json={}).status_code==409
+    assert session.post(base+"/confirm",headers=headers,json={}).status_code==400
+    assert session.put(parts+"/1",headers=headers,data=b"bad").status_code==400
+    assert session.put(parts+"/1",headers=headers,data=tail).status_code==200
+    assert session.put(parts+"/1",headers=headers,data=tail).status_code==200
+    assert session.put(parts+"/1",headers=headers,data=b"wrong data").status_code==409
+    assert session.post(parts+"/complete",headers=headers,json={},timeout=60).status_code==200
+    assert session.post(parts+"/complete",headers=headers,json={}).status_code==200
+    result=session.post(base+"/confirm",headers=headers,json={})
+    assert result.status_code==200,result.text
+    assert result.json()["size_bytes"]==len(data)
+    assert session.get(parts).status_code==401
+    assert session.delete(base,headers=headers).status_code==200
