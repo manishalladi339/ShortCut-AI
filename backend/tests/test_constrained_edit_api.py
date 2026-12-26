@@ -134,3 +134,25 @@ def test_unsupported_primary_cut_instruction_leaves_state_untouched(
     assert after.status_code == 200
     assert after.json()["version"] == state["version"]
     assert after.json()["sequences"][0]["captions"][0]["text"] == "Grounded caption"
+
+
+
+def test_conversation_history_is_sequence_scoped_and_versioned(api_url, session, fresh_user):
+    headers=fresh_user["auth_headers"]
+    project,state=_create_project_with_caption(api_url,session,headers)
+    base=f"{api_url}/projects/{project['id']}/constrained-edits"
+    sid=state["active_sequence_id"]
+    result=session.post(base,headers=headers,json={"instruction":"Make captions smaller","sequence_id":sid})
+    assert result.status_code==200,result.text
+    proposal=result.json()
+    assert proposal["sequence_id"]==sid
+    history=session.get(base,headers=headers,params={"sequence_id":sid})
+    assert history.status_code==200,history.text
+    assert [p["id"] for p in history.json()]==[proposal["id"]]
+    assert session.get(base,headers=headers,params={"sequence_id":"another-reel"}).json()==[]
+    applied=session.post(base+"/"+proposal["id"]+"/apply",headers=headers,
+                         json={"expected_version":state["version"]})
+    assert applied.status_code==200,applied.text
+    row=session.get(base,headers=headers,params={"sequence_id":sid}).json()[0]
+    assert row["status"]=="applied"
+    assert row["applied_project_state_version"]==applied.json()["version"]

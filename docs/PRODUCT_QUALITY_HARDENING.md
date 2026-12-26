@@ -109,3 +109,13 @@ only through explicit user decisions, and never fabricate missing speech.
 - Intent interpretation and compliance account for the selected mode. Synthetic
   signal tests measure rumble reduction, tone retention and duration; actual
   speech quality, difficult noise and iPhone playback need real fixtures.
+
+## Tenth implementation batch
+- Server-owned edit history is exposed per sequence, including QA proposals.
+- Simplified editor displays recent reviewable instructions and responses,
+  restores a pending proposal only at the exact current version, and restores
+  last-change undo only when no subsequent project mutation has occurred.
+- Guard against duplicate concurrent prepare/apply/undo requests. History is
+  review evidence, not proof that an old instruction is still applied.
+- Clarification turns and unsent drafts still need durable conversational state;
+  native microphone input and a complete chat workflow remain pending.

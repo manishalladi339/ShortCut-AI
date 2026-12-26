@@ -50,6 +50,7 @@ class ConstrainedEditProposalOut(BaseModel):
     project_id: str
     user_id: str
     project_state_version: int = Field(ge=1)
+    sequence_id: str | None = None
     status: Literal["proposed", "applied", "rejected"]
     instruction: str
     normalized_instruction: str | None = None

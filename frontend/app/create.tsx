@@ -49,6 +49,7 @@ export default function CreateVideo() {
   const [artifacts,setArtifacts]=useState<ExportArtifact[]>([]);
   const [batchProgress,setBatchProgress]=useState<string|null>(null);
   const [undoVersion,setUndoVersion]=useState<number|null>(null);
+  const [history,setHistory]=useState<ConstrainedEditProposal[]>([]);
   const [loading,setLoading]=useState(Boolean(params.id));
   const inFlight=useRef(false);
   const uploadTickets=useRef(new Map<string,PresignResp>());
@@ -62,6 +63,25 @@ export default function CreateVideo() {
     void assetsApi.list({reference_only:true,limit:100}).then(r=>{if(live)setSavedReferences(r.items.filter(a=>a.processing_status==="ready"));}).catch(()=>{});
     return()=>{live=false;};
   },[user]);
+  // The server stores reviewed instructions. Reopen only proposals that
+  // target the exact current project version and selected reel. Never replay
+  // a stale proposal or undo across an intervening edit to another reel.
+  useEffect(()=>{
+    const sid=selectedSequenceId??state?.active_sequence_id;
+    const version=state?.version;
+    if(!id||!user||!sid||version===undefined)return;
+    let live=true;
+    setHistory([]);setProposal(null);setUndoVersion(null);
+    void constrainedEditsApi.list(id,sid).then(rows=>{
+      if(!live)return;
+      setHistory(rows);
+      const pending=rows.find(p=>p.status==="proposed"&&p.project_state_version===version);
+      if(pending){setProposal(pending);setChange(pending.instruction);}
+      const last=rows.find(p=>p.status==="applied"&&p.applied_project_state_version===version);
+      if(last)setUndoVersion(last.project_state_version);
+    }).catch(()=>{});
+    return()=>{live=false;};
+  },[id,user,selectedSequenceId,state?.active_sequence_id,state?.version]);
   async function choose() {
     try {
       setError("");
@@ -242,9 +262,13 @@ export default function CreateVideo() {
   }
   async function prepareChange(override?:string){
     const request=override??change;
-    if(!id||!request.trim()||busy)return;
+    if(!id||!request.trim()||busy||inFlight.current)return;
+    inFlight.current=true;
     setError("");setClarification(null);setAnswer("");setPhase("plan");setProposal(null);
-    try{setProposal(await constrainedEditsApi.create(id,{instruction:request.trim(),locale:locale??undefined,sequence_id:selectedSequenceId??state?.active_sequence_id}));}catch(e){if((e as {code?:string})?.code==="ai.clarification_required")setClarification({kind:"change",question:message(e)});else setError(message(e));}finally{setPhase(null);}
+    try{
+      const next=await constrainedEditsApi.create(id,{instruction:request.trim(),locale:locale??undefined,sequence_id:selectedSequenceId??state?.active_sequence_id});
+      setProposal(next);setHistory(old=>[next,...old.filter(p=>p.id!==next.id)]);
+    }catch(e){if((e as {code?:string})?.code==="ai.clarification_required")setClarification({kind:"change",question:message(e)});else setError(message(e));}finally{inFlight.current=false;setPhase(null);}
   }
   async function answerQuestion(){
     if(!clarification||!answer.trim()||busy)return;
@@ -255,14 +279,14 @@ export default function CreateVideo() {
     else{setChange(combined);await prepareChange(combined);}
   }
   async function applyChange(){
-    if(!id||!proposal||busy)return;
-    setError("");setPhase("plan");
-    try{const s=await constrainedEditsApi.apply(id,proposal.id,{expected_version:proposal.project_state_version});setUndoVersion(proposal.project_state_version);setProposal(null);setChange("");await render(id,s);}catch(e){setError(message(e));}finally{setPhase(null);}
+    if(!id||!proposal||busy||inFlight.current||proposal.project_state_version!==state?.version)return;
+    inFlight.current=true;setError("");setPhase("plan");
+    try{const s=await constrainedEditsApi.apply(id,proposal.id,{expected_version:proposal.project_state_version});setUndoVersion(proposal.project_state_version);setProposal(null);setChange("");await render(id,s);}catch(e){setError(message(e));}finally{inFlight.current=false;setPhase(null);}
   }
   async function undo(){
-    if(!id||undoVersion===null||busy||!state)return;
-    setError("");setPhase("plan");
-    try{const s=await api<ProjectState>("/projects/"+id+"/versions/"+undoVersion+"/restore",{method:"POST",body:{expected_version:state.version}});setUndoVersion(null);await render(id,s);}catch(e){setError(message(e));}finally{setPhase(null);}
+    if(!id||undoVersion===null||busy||!state||inFlight.current)return;
+    inFlight.current=true;setError("");setPhase("plan");
+    try{const s=await api<ProjectState>("/projects/"+id+"/versions/"+undoVersion+"/restore",{method:"POST",body:{expected_version:state.version}});setUndoVersion(null);await render(id,s);}catch(e){setError(message(e));}finally{inFlight.current=false;setPhase(null);}
   }
   async function saveOrShare(action:"save"|"share"){
     if(!id||!state||!result||busy||inFlight.current||result.project_state_version!==state.version)return;
@@ -344,6 +368,18 @@ export default function CreateVideo() {
         {result?.qa_status==="failed"&&<Text style={{color:colors.danger}}>{t("retry")} (quality check failed)</Text>}
       </>}
       {hasEdit&&<>
+        {history.length>0&&<View style={{gap:10,padding:14,borderRadius:12,backgroundColor:colors.surface1}}>
+          <Text style={[typography.bodyMed,{color:colors.textHigh}]}>{t("editHistory")}</Text>
+          {[...history].slice(0,8).reverse().map(item=><View key={item.id} style={{gap:6}}>
+            <View style={{alignSelf:"flex-end",maxWidth:"90%",backgroundColor:colors.bg,padding:10,borderRadius:10}}>
+              <Text style={{color:colors.textHigh}}>{item.instruction}</Text>
+            </View>
+            <View style={{alignSelf:"flex-start",maxWidth:"90%",padding:10,borderRadius:10}}>
+              <Text style={{color:colors.textMedium}}>{item.localized_interpretation??item.summary}</Text>
+              <Text style={{color:colors.textLow,fontSize:12}}>{item.status==="applied"?t("historyApplied"):item.status==="rejected"?t("historyRejected"):item.project_state_version===state?.version?t("historyReview"):t("historyStale")}</Text>
+            </View>
+          </View>)}
+        </View>}
         <Text style={[typography.h3,{color:colors.textHigh}]}>{t("change")}</Text>
         <TextInput value={change} onChangeText={setChange} editable={!busy} placeholder={t("change")} placeholderTextColor={colors.textLow} style={{backgroundColor:colors.surface1,color:colors.textHigh,padding:16,borderRadius:12,fontSize:17}}/>
         {clarification?.kind==="change"&&<View style={{padding:14,borderRadius:12,backgroundColor:colors.surface1}}><Text style={{color:colors.textHigh,fontSize:16}}>{clarification.question}</Text><TextInput value={answer} onChangeText={setAnswer} editable={!busy} placeholder={t("answer")} placeholderTextColor={colors.textLow} style={{color:colors.textHigh,padding:12,fontSize:16,borderRadius:8,backgroundColor:colors.bg}}/><Button label={t("reply")} disabled={busy||!answer.trim()} onPress={()=>void answerQuestion()}/></View>}

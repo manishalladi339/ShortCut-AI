@@ -139,12 +139,14 @@ async def create_constrained_edit(
 )
 async def list_constrained_edits(
     project_id: str,
+    sequence_id: str | None = None,
     user: dict = Depends(get_current_user),
 ) -> list[ConstrainedEditProposalOut]:
     # Ownership is enforced by the canonical state lookup.
     await _get_or_create_state(project_id, user["id"])
     docs = await get_db().ai_constrained_edit_proposals.find(
-        {"project_id": project_id, "user_id": user["id"]},
+        {"project_id": project_id, "user_id": user["id"],
+         **({"sequence_id": sequence_id} if sequence_id else {})},
         {"_id": 0},
     ).sort("created_at", -1).limit(50).to_list(50)
     return [ConstrainedEditProposalOut(**doc) for doc in docs]
@@ -213,6 +215,7 @@ async def create_qa_fix_proposal(
         "applied_operation_ids": [],
         "skipped_operation_ids": [],
         "source_export_id": export_id,
+        "sequence_id": export_doc["sequence_id"],
     }
     await db.ai_constrained_edit_proposals.insert_one(copy.deepcopy(proposal))
     return ConstrainedEditProposalOut(**proposal)

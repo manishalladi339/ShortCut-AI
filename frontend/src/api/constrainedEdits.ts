@@ -27,6 +27,7 @@ export interface ConstrainedEditProposal {
   project_id: string;
   user_id: string;
   project_state_version: number;
+  sequence_id?: string | null;
   status: "proposed" | "applied" | "rejected";
   instruction: string;
   normalized_instruction?: string | null;
@@ -58,8 +59,8 @@ export const constrainedEditsApi = {
       method: "POST",
       body,
     }),
-  list: (projectId: string) =>
-    api<ConstrainedEditProposal[]>(`/projects/${projectId}/constrained-edits`),
+  list: (projectId: string, sequenceId?: string) =>
+    api<ConstrainedEditProposal[]>(`/projects/${projectId}/constrained-edits${sequenceId ? "?sequence_id="+encodeURIComponent(sequenceId) : ""}`),
   createQaFixProposal: (projectId: string, exportId: string) =>
     api<ConstrainedEditProposal>(
       `/projects/${projectId}/exports/${exportId}/qa-fix-proposal`,
