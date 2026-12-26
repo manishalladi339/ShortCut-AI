@@ -39,3 +39,29 @@ def test_missing_source_analysis_is_not_silently_omitted():
     del r["b"]
     with pytest.raises(HTTPException,match="Analyze every original source"):
         compose_preserved_sources(assets=a,records=r,state=s,body=CreateAIEditPlanRequest(preserve_all_source=True))
+
+
+def test_preserve_all_can_add_authorized_music_without_changing_video_or_captions():
+    from services.music_ducking import apply_music_ducking_policy
+    a,r,s=fixture()
+    s["sequences"][0]["tracks"].append({"id":"audio","kind":"audio","clips":[]})
+    _,before,_=compose_preserved_sources(assets=a,records=r,state=s,body=CreateAIEditPlanRequest(preserve_all_source=True))
+    _,after,body=compose_preserved_sources(assets=a,records=r,state=s,
+        body=CreateAIEditPlanRequest(preserve_all_source=True,music_asset_id="m",music_source_start_sec=2),
+        music_asset={"id":"m","duration_sec":20})
+    assert [(o["operation"],o["payload"]) for o in after[:-1]]==[(o["operation"],o["payload"]) for o in before]
+    assert after[-1]["operation"]=="add_music_bed"
+    music=after[-1]["payload"]
+    assert (music["source_start"],music["duration"],music["timeline_start"])==(2000,15000,0)
+    apply_music_ducking_policy({"operations":after},body)
+    assert music["ducking"]["enabled"]
+    assert inspect_requirements(operations=after,body=body,ticks_per_second=1000)["status"]=="passed"
+
+
+@pytest.mark.parametrize("asset",[None,{"id":"other","duration_sec":20},{"id":"m","duration_sec":14}])
+def test_preserve_all_music_must_be_available_and_cover_entire_video(asset):
+    a,r,s=fixture()
+    s["sequences"][0]["tracks"].append({"id":"audio","kind":"audio","clips":[]})
+    with pytest.raises(HTTPException):
+        compose_preserved_sources(assets=a,records=r,state=s,
+            body=CreateAIEditPlanRequest(preserve_all_source=True,music_asset_id="m"),music_asset=asset)
