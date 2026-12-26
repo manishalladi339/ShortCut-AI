@@ -88,4 +88,6 @@ export interface ProjectState {
 
 export const projectStateApi = {
   get: (projectId: string) => api<ProjectState>(`/projects/${projectId}/state`),
+  navigation: (projectId:string,sequenceId:string) => api<{version:number;undo_version:number|null;redo_version:number|null}>(
+    `/projects/${projectId}/edit-navigation?sequence_id=${encodeURIComponent(sequenceId)}`),
 };

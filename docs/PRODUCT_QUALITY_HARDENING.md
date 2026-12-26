@@ -317,3 +317,6 @@ only through explicit user decisions, and never fabricate missing speech.
 
 ## Thirty-second implementation batch
 - Reviewed create-variant command opens an independent empty sequence in the same project, preserving all prior sequences and source references. The creator supplies an alternate brief and runs the normal creation path into the empty draft. UI supports choosing original/alternate drafts and prevents removal of shared in-use assets. Existing render fingerprints retain unrelated approvals. No automatic creative difference guarantee; the alternate brief/selection still requires model qualification.
+
+## Thirty-third implementation batch
+- Reconstruct immediate undo and redo targets from immutable project snapshots and sequence-scoped applied proposals. A new intervening mutation removes navigation availability rather than overwriting work. UI checks server targets again before restoring with optimistic concurrency, and supports an explicit redo button plus direct English redo request with review. This is immediate undo/redo, not arbitrary multi-step branch navigation.

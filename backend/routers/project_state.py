@@ -593,6 +593,46 @@ async def quick_cut(
     return ProjectStateOut(**candidate)
 
 
+async def _navigation_targets(state: dict, sequence_id: str) -> dict:
+    """Recover immediate undo/redo from immutable snapshots and applied proposals."""
+    db=get_db()
+    version=state["version"]
+    base={"project_id":state["project_id"],"user_id":state["user_id"]}
+    proposals={**base,"sequence_id":sequence_id,"status":"applied"}
+    result={"version":version,"undo_version":None,"redo_version":None}
+    snapshot=await db.project_state_versions.find_one({**base,"version":version},{"operation":1})
+    def restored_from(doc):
+        operation=str((doc or {}).get("operation") or "")
+        if operation.startswith("restore:") and operation[8:].isdigit():
+            return int(operation[8:])
+        return None
+    restored=restored_from(snapshot)
+    effective_version=restored if restored is not None else version
+    applied=await db.ai_constrained_edit_proposals.find_one(
+        {**proposals,"applied_project_state_version":effective_version},{"project_state_version":1})
+    if applied:
+        result["undo_version"]=applied["project_state_version"]
+    if restored is not None and version>1:
+        previous=await db.project_state_versions.find_one({**base,"version":version-1},{"operation":1})
+        if previous:
+            prior_effective=restored_from(previous) or version-1
+            undone=await db.ai_constrained_edit_proposals.find_one(
+                {**proposals,"project_state_version":restored,
+                 "applied_project_state_version":prior_effective},{"_id":1})
+            if undone:
+                result["redo_version"]=version-1
+                result["undo_version"]=None
+    return result
+
+
+@router.get("/{project_id}/edit-navigation")
+async def edit_navigation(project_id: str, sequence_id: str,
+                          user: dict = Depends(get_current_user)) -> dict:
+    state=await _get_or_create_state(project_id,user["id"])
+    _find_sequence(state,sequence_id)
+    return await _navigation_targets(state,sequence_id)
+
+
 @router.get("/{project_id}/versions", response_model=list[ProjectVersionSummary])
 async def list_project_versions(
     project_id: str,

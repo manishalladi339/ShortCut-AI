@@ -55,6 +55,8 @@ export default function CreateVideo() {
   const [artifacts,setArtifacts]=useState<ExportArtifact[]>([]);
   const [batchProgress,setBatchProgress]=useState<string|null>(null);
   const [undoVersion,setUndoVersion]=useState<number|null>(null);
+  const [redoVersion,setRedoVersion]=useState<number|null>(null);
+  const [redoReview,setRedoReview]=useState(false);
   const [history,setHistory]=useState<ConstrainedEditProposal[]>([]);
   const [loading,setLoading]=useState(Boolean(params.id));
   const [playbackRevision,setPlaybackRevision]=useState(0);
@@ -79,7 +81,7 @@ export default function CreateVideo() {
     const version=state?.version;
     if(!id||!user||!sid||version===undefined)return;
     let live=true;
-    setHistory([]);setProposal(null);setUndoVersion(null);
+    setHistory([]);setProposal(null);setUndoVersion(null);setRedoVersion(null);setRedoReview(false);
     void constrainedEditsApi.list(id,sid).then(rows=>{
       if(!live)return;
       setHistory(rows);
@@ -87,6 +89,9 @@ export default function CreateVideo() {
       if(pending){setProposal(pending);setChange(pending.instruction);}
       const last=rows.find(p=>p.status==="applied"&&p.applied_project_state_version===version);
       if(last)setUndoVersion(last.project_state_version);
+    }).catch(()=>{});
+    void projectStateApi.navigation(id,sid).then(nav=>{
+      if(live&&nav.version===version){setUndoVersion(nav.undo_version);setRedoVersion(nav.redo_version);}
     }).catch(()=>{});
     return()=>{live=false;};
   },[id,user,selectedSequenceId,state?.active_sequence_id,state?.version]);
@@ -280,6 +285,10 @@ export default function CreateVideo() {
   async function prepareChange(override?:string){
     const request=override??change;
     if(!id||!request.trim()||busy||inFlight.current)return;
+    if(["redo","redo last change","redo the change i just undid"].includes(request.trim().toLowerCase().replace(/[.!]$/,""))){
+      setError(redoVersion===null?t("redoUnavailable"):"");setRedoReview(redoVersion!==null);setProposal(null);return;
+    }
+    setRedoReview(false);
     inFlight.current=true;
     setError("");setClarification(null);setAnswer("");setPhase("plan");setProposal(null);
     try{
@@ -316,10 +325,21 @@ export default function CreateVideo() {
       }else await render(id,s);
     }catch(e){setError(message(e));}finally{inFlight.current=false;setPhase(null);}
   }
-  async function undo(){
-    if(!id||undoVersion===null||busy||!state||inFlight.current)return;
+  async function restoreReviewed(direction:"undo"|"redo"){
+    const version=direction==="undo"?undoVersion:redoVersion;
+    if(!id||version===null||busy||!state||inFlight.current)return;
+    const sid=selectedSequenceId??state.active_sequence_id;
     inFlight.current=true;setError("");setPhase("plan");
-    try{const s=await api<ProjectState>("/projects/"+id+"/versions/"+undoVersion+"/restore",{method:"POST",body:{expected_version:state.version}});setUndoVersion(null);await render(id,s);}catch(e){setError(message(e));}finally{inFlight.current=false;setPhase(null);}
+    try{
+      const nav=await projectStateApi.navigation(id,sid);
+      if(nav.version!==state.version||(direction==="undo"?nav.undo_version:nav.redo_version)!==version)throw new Error(t("retry"));
+      const s=await api<ProjectState>("/projects/"+id+"/versions/"+version+"/restore",{method:"POST",body:{expected_version:state.version}});
+      setUndoVersion(null);setRedoVersion(null);setRedoReview(false);setChange("");setProposal(null);
+      const target=s.sequences.some(seq=>seq.id===sid)?sid:s.active_sequence_id;
+      setState(s);setSelectedSequenceId(target);setResult(null);
+      if(activeVideo(s,target)?.clips.length)await render(id,s,undefined,target);
+      else setArtifacts(await exportsApi.list(id));
+    }catch(e){setError(message(e));}finally{inFlight.current=false;setPhase(null);}
   }
   async function refreshPlayback(){
     if(!id||!state||!result||busy||inFlight.current||!isCurrentArtifact(result,state))return;
@@ -451,7 +471,9 @@ export default function CreateVideo() {
         <Button label={t("proposal")} variant="secondary" disabled={busy||!change.trim()} onPress={()=>void prepareChange()}/>
         {proposal&&<View style={{gap:10,padding:14,backgroundColor:colors.surface1,borderRadius:12}}>{proposal.localized_interpretation&&<Text style={{color:colors.textHigh,fontSize:16}}>{proposal.localized_interpretation}</Text>}<Text style={{color:colors.textMedium}}>{proposal.summary}</Text>{proposal.operations.map(op=><Text key={op.id} style={{color:colors.textMedium,fontSize:13}}>{op.reason}</Text>)}<Button label={t("apply")} disabled={busy||!proposal.operations.length} onPress={applyChange}/></View>}
         <Button label={t("newVariant")} variant="secondary" disabled={busy} onPress={()=>void prepareChange("create new variant")}/>
-        {undoVersion!==null&&<Button label={t("undo")} variant="secondary" disabled={busy} onPress={undo}/>}
+        {undoVersion!==null&&<Button label={t("undo")} variant="secondary" disabled={busy} onPress={()=>void restoreReviewed("undo")}/>}
+        {redoReview&&<Text style={{color:colors.textMedium}}>{t("redoReview")}</Text>}
+        {redoVersion!==null&&<Button label={t("redo")} variant="secondary" disabled={busy} onPress={()=>void restoreReviewed("redo")}/>}
       </>}
       {id&&<Button label={t("advanced")} variant="secondary" disabled={busy} onPress={()=>router.push(("/projects/"+id) as never)}/>}
       <Text style={{color:colors.textLow}}>{t("beta")}</Text>

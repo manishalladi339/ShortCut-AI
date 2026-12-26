@@ -156,3 +156,31 @@ def test_conversation_history_is_sequence_scoped_and_versioned(api_url, session,
     row=session.get(base,headers=headers,params={"sequence_id":sid}).json()[0]
     assert row["status"]=="applied"
     assert row["applied_project_state_version"]==applied.json()["version"]
+
+
+def test_durable_undo_redo_targets_are_scoped_and_version_safe(api_url,session,fresh_user):
+    headers=fresh_user["auth_headers"]
+    project,state=_create_project_with_caption(api_url,session,headers)
+    base=f"{api_url}/projects/{project['id']}"
+    sid=state["active_sequence_id"]
+    response=session.post(base+"/constrained-edits",headers=headers,json={"instruction":"Remove captions"})
+    assert response.status_code==200,response.text
+    proposal=response.json()
+    applied=session.post(base+"/constrained-edits/"+proposal["id"]+"/apply",headers=headers,
+                         json={"expected_version":state["version"]}).json()
+    def targets():
+        res=session.get(base+"/edit-navigation",headers=headers,params={"sequence_id":sid})
+        assert res.status_code==200,res.text
+        return res.json()
+    assert targets()=={"version":applied["version"],"undo_version":state["version"],"redo_version":None}
+    undo=session.post(base+f"/versions/{state['version']}/restore",headers=headers,
+                      json={"expected_version":applied["version"]}).json()
+    assert undo["sequences"][0]["captions"]
+    assert targets()=={"version":undo["version"],"undo_version":None,"redo_version":applied["version"]}
+    redo=session.post(base+f"/versions/{applied['version']}/restore",headers=headers,
+                      json={"expected_version":undo["version"]}).json()
+    assert redo["sequences"][0]["captions"]==[]
+    assert targets()=={"version":redo["version"],"undo_version":state["version"],"redo_version":None}
+    changed=session.post(base+"/operations",headers=headers,json={"expected_version":redo["version"],
+        "operation":"rename_sequence","payload":{"sequence_id":sid,"name":"New name"}}).json()
+    assert targets()=={"version":changed["version"],"undo_version":None,"redo_version":None}
