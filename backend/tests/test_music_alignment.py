@@ -47,3 +47,55 @@ def test_explicit_music_intent_requires_selected_audio():
     assert result.music_beat_sync
     result=apply_brief(result,'{"objective":"No music","use_selected_music":false}')
     assert not result.music_beat_sync and result.music_asset_id is None
+
+
+def _visual_montage():
+    starts=[0,2100,4000]
+    durations=[2100,1900,2000]
+    return [{"operation":"add_clip","payload":{"timeline_start":start,"duration":duration,
+            "source_start":i*3000,"source_duration":duration,"asset_id":"a"+str(i),
+            "metadata":{"source_kind":"visual"}}} for i,(start,duration) in enumerate(zip(starts,durations))]
+
+
+def test_visual_beat_retime_improves_real_cut_alignment_with_fixed_duration_and_sources():
+    from services.music_alignment import retime_visual_cuts
+    ops=_visual_montage()
+    original=[(o["payload"]["asset_id"],o["payload"]["source_start"],o["payload"]["source_duration"]) for o in ops]
+    report=retime_visual_cuts(ops,[.5*i for i in range(1,17)],music_start_tick=0,
+                            duration_ticks=6000,ticks_per_second=1000)
+    # First clip requires 1.05x speed; the second requires .95x.
+    assert report["status"]=="retimed_visual_cuts"
+    assert report["matched_cuts"]==2 and report["retimed_cuts"]==1
+    assert [o["payload"]["timeline_start"] for o in ops]==[0,2000,4000]
+    assert all(.95<=o["payload"].get("playback_rate",1)<=1.05 for o in ops)
+    assert [(o["payload"]["asset_id"],o["payload"]["source_start"],o["payload"]["source_duration"]) for o in ops]==original
+    assert sum(o["payload"]["duration"] for o in ops)==6000
+
+
+@pytest.mark.parametrize("conflict",["speech","captions","preserve","transition","gap","existing_speed"])
+def test_visual_beat_retime_refuses_complex_or_protected_timelines(conflict):
+    import copy
+    from services.music_alignment import retime_visual_cuts
+    ops=_visual_montage()
+    p=ops[0]["payload"]
+    if conflict=="speech":p["metadata"]["source_kind"]="transcript"
+    if conflict=="captions":ops.append({"operation":"add_caption","payload":{}})
+    if conflict=="preserve":p["metadata"]["preserve_all_source"]=True
+    if conflict=="transition":p["transition_in"]={"kind":"fade","duration":100}
+    if conflict=="gap":ops[1]["payload"]["timeline_start"]+=100
+    if conflict=="existing_speed":p["playback_rate"]=1.02
+    before=copy.deepcopy(ops)
+    assert retime_visual_cuts(ops,[.5*i for i in range(1,17)],music_start_tick=0,
+                              duration_ticks=6000,ticks_per_second=1000)["status"]=="ineligible_visual_timeline"
+    assert ops==before
+
+
+def test_visual_retiming_requires_explicit_compatible_request():
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        CreateAIEditPlanRequest(music_asset_id="m",music_beat_sync=True,music_retime_visuals=True)
+    body=CreateAIEditPlanRequest(music_asset_id="m",music_beat_sync=True,music_retime_visuals=True,
+        include_captions=False,output_languages={"original_audio":"mute"})
+    assert body.music_retime_visuals
+    assert not apply_brief(body,'{"objective":"No music","use_selected_music":false}').music_retime_visuals
+    assert not apply_brief(body,'{"objective":"No beat matching","music_beat_sync":false}').music_retime_visuals
