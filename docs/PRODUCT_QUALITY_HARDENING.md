@@ -374,3 +374,12 @@ The seven unresolved expectations include exact Dolby Vision dynamic metadata, e
 - Creator UI presents historical initial-edit warnings in all six languages for duration variance, missing subtitles, unavailable beat alignment, unavailable cut retiming and missing reference fades. These are not current render QA findings or claims of live model correctness.
 - Batch 49 checkpoint c9e329e: all four CI workflows green, 588 backend tests. Batch 50 backend checkpoint 38cac04: 591 tests passed (55 warnings); combined frontend/browser/release checks for the later batches still pending.
 - Seven original exact/commercial audit gaps remain. Payment and unlimited usage policies are deferred for private beta; no entitlement or spending guard removed. Real audio/model/HDR/device quality requires qualification, not additional claims based on mocked fixtures.
+
+
+## Further private-beta hardening (26 December)
+- Last completely green checkpoint fd93417: 607 backend tests (55 warnings) and all four CI workflows. New decoded-colour test initially failed because the generated fixture carried matrix/range but omitted transfer/primaries despite encoder flags. A local FFmpeg reproduction confirmed the tags were present only after applying setparams at frame level. Fixture corrected at 8620f8c; retain full metadata eligibility, actual drift assertion and deliberate grade exclusion. Latest combined CI not yet confirmed.
+- Added bounded decoded sample QA, normalized HDR-derived JPEG and proxy evidence, complete delivery tag validation, one-to-one beat matching, measured internal paired dip transitions, voice stem guards and optional trusted model setup. Perfect Dolby Vision metadata, arbitrary effect replication, automatic music licensing and unlimited expensive processing remain unsupported.
+- Cache compatible owned-reference transition measurements by immutable storage identity and analysis version; invalidate older style caches after HDR analysis changes.
+- Reuse identical pending edit proposals and fence same-version identical concurrent preparations via token-scoped database leases. Stale timeline results reject before proposal publication.
+- Show all QA findings (errors first) and localized colour warnings in six UI languages.
+- No paid provider call, native device test, model weight installation, production deployment or payment change in this round.
