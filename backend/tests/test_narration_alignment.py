@@ -98,13 +98,22 @@ def test_voiceover_without_source_speech_uses_narration_subtitles(monkeypatch):
 
 
 def test_narration_subtitles_cannot_be_selected_without_voice():
-    ops = [{"id": "story", "operation": "add_clip", "payload": {}},
-           {"id": "voice", "operation": "add_voiceover", "payload": {"asset_id": "asset"}},
+    from services.voiceover import DISCLOSURE
+    ops = [{"id": "story", "operation": "add_clip", "payload": {"sequence_id":"s"}},
+           {"id": "voice", "operation": "add_voiceover", "payload": {
+               "asset_id": "asset", "sequence_id":"s", "timeline_start":0,
+               "metadata":{"output_language":"en"}}},
+           {"id": "disclosure", "operation": "add_caption", "payload": {
+               "sequence_id":"s", "start":0, "duration":3000, "text":DISCLOSURE["en"],
+               "style":{"source":"voiceover_disclosure","output_language":"en","vertical_position":"voiceover_label"}}},
            {"id": "cue", "operation": "add_caption", "payload": {
+               "sequence_id":"s",
                "style": {"source": "narration_transcript", "narration_asset_id": "asset"}}}]
     with pytest.raises(PlanReviewError):
         select_reviewed_operations(ops, ["story", "cue"])
-    selected, _, _ = select_reviewed_operations(ops, ["story", "voice", "cue"])
+    with pytest.raises(PlanReviewError):
+        select_reviewed_operations(ops, ["story", "voice", "cue"])
+    selected, _, _ = select_reviewed_operations(ops, ["story", "voice", "disclosure", "cue"])
     assert selected == ops
 
 
