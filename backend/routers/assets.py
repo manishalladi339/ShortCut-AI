@@ -146,6 +146,10 @@ async def confirm_upload(
         await db.assets.delete_one({"id": asset_id, "user_id": user["id"]})
         raise
 
+    if doc.get("upload_status") == UploadStatus.pending.value and actual_size != doc["size_bytes"]:
+        raise HTTPException(400, detail={"error": {"code": "asset.incomplete_upload",
+            "message": "Uploaded bytes do not match the selected file. Retry the upload."}})
+
     # Confirmation is idempotent: do not enqueue duplicate processing jobs.
     if doc.get("upload_status") == UploadStatus.uploaded.value and doc.get("processing_job_id"):
         fresh = await db.assets.find_one({"id": asset_id}, {"_id": 0})

@@ -2,12 +2,13 @@ import { useLocalSearchParams, useRouter, Redirect } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuth } from "@/src/store/auth";
 import { useLocale, type CopyKey } from "@/src/store/locale";
 import { Button } from "@/src/components/ui/Button";
-import { assetsApi, uploadBinary, type Asset } from "@/src/api/assets";
+import { assetsApi, type Asset, type PresignResp } from "@/src/api/assets";
+import { prepareMedia, uploadAndConfirm, deliverExport } from "@/src/api/mediaTransfer";
 import { projectsApi } from "@/src/api/projects";
 import { intelligenceApi, jobsApi } from "@/src/api/intelligence";
 import { aiPlansApi } from "@/src/api/aiPlans";
@@ -50,6 +51,8 @@ export default function CreateVideo() {
   const [undoVersion,setUndoVersion]=useState<number|null>(null);
   const [loading,setLoading]=useState(Boolean(params.id));
   const inFlight=useRef(false);
+  const uploadTickets=useRef(new Map<string,PresignResp>());
+  const [uploadProgress,setUploadProgress]=useState<number|null>(null);
   const busy=phase!==null||loading;
   useEffect(()=>{if(!params.id||!user)return; let live=true; const projectId=params.id;
     void Promise.all([assetsApi.list({project_id:projectId,limit:100,include_references:true}),projectStateApi.get(projectId),exportsApi.list(projectId),projectsApi.get(projectId)]).then(([a,s,e,p])=>{if(live){setAssets(a.items);setReferenceId(a.items.find(x=>x.purpose==="reference"&&x.upload_status==="uploaded")?.id??null);setState(s);setSelectedSequenceId(s.active_sequence_id);setArtifacts(e);setIdea(p.prompt??"");setResult(findArtifact(e,s,s.active_sequence_id));}}).catch(e=>{if(live)setError(message(e));}).finally(()=>{if(live)setLoading(false);});
@@ -86,20 +89,22 @@ export default function CreateVideo() {
     }catch(e){setError(message(e));}
   }
   async function uploadReference(projectId:string,file:Picked){
-    const blob=await (await fetch(file.uri)).blob();
-    if(!blob.size||blob.size>150*1024*1024)throw new Error(t("referenceSize"));
+    const prepared=await prepareMedia(file);
+    if(prepared.size>150*1024*1024)throw new Error(t("referenceSize"));
     const ticket=await assetsApi.presign({filename:file.name,mime_type:file.mime,kind:"video",
-      size_bytes:blob.size,project_id:projectId,purpose:"reference",reference_rights_confirmed:true});
+      size_bytes:prepared.size,project_id:projectId,purpose:"reference",reference_rights_confirmed:true});
     try{
-      if(!await uploadBinary(ticket.upload_url,ticket.upload_headers,blob))throw new Error("Reference upload failed");
-      const asset=await assetsApi.confirm(ticket.asset_id);
+      const asset=await uploadAndConfirm(prepared,ticket,setUploadProgress);
       if(asset.processing_job_id)await waitJob(asset.processing_job_id);
       const ready=await assetsApi.get(ticket.asset_id);
       if(ready.processing_status!=="ready")throw new Error(t("referenceSize"));
       setReference(null);setReferenceId(ready.id);setSavedReferences(old=>[ready,...old.filter(a=>a.id!==ready.id)]);
       return ready.id;
     }catch(e){
-      await assetsApi.remove(ticket.asset_id).catch(()=>{});
+      // Do not delete a reference whose confirmation succeeded before a
+      // network interruption; it remains in the library for recovery.
+      const recovered=await assetsApi.get(ticket.asset_id).catch(()=>null);
+      if(recovered?.upload_status==="pending")await assetsApi.remove(ticket.asset_id).catch(()=>{});
       throw e;
     }
   }
@@ -159,23 +164,40 @@ export default function CreateVideo() {
         const p=await projectsApi.create({title:t("draft")+" "+new Date().toLocaleDateString(),content_type:"vlog",creation_mode:"create_for_me",prompt:brief.trim()||undefined});
         projectId=p.id;setId(p.id);
       }
+      // Recover any completed binary from an interrupted previous session.
+      const pending=(await assetsApi.list({project_id:projectId,limit:100})).items.filter(x=>x.upload_status==="pending");
+      for(const asset of pending){
+        await assetsApi.confirm(asset.id).catch(()=>null);
+      }
       for(const file of picked){
-        const response=await fetch(file.uri); const blob=await response.blob();
-        if(!blob.size)throw new Error("Empty file: "+file.name);
-        const ticket=await assetsApi.presign({filename:file.name,mime_type:file.mime,kind:file.kind,size_bytes:blob.size,project_id:projectId});
-        try {
-          if(!await uploadBinary(ticket.upload_url,ticket.upload_headers,blob))throw new Error("Upload failed: "+file.name);
-          await assetsApi.confirm(ticket.asset_id);
-        } catch (uploadError) {
-          // A lost confirmation response may have succeeded on the server.
-          const recovered=await assetsApi.get(ticket.asset_id).catch(()=>null);
-          if(recovered?.upload_status!=="uploaded"){
-            if(recovered?.upload_status==="pending")await assetsApi.remove(ticket.asset_id).catch(()=>{});
-            throw uploadError;
+        setUploadProgress(0);
+        const prepared=await prepareMedia(file);
+        const key=projectId+":"+file.uri+":"+prepared.size;
+        let ticket=uploadTickets.current.get(key);
+        if(ticket){
+          const recovered=await assetsApi.confirm(ticket.asset_id).catch(()=>null);
+          if(recovered?.upload_status==="uploaded"){
+            uploadTickets.current.delete(key);
+            setPicked(old=>old.filter(x=>x.uri!==file.uri));
+            continue;
+          }
+          if(Date.parse(ticket.expires_at)<=Date.now()){
+            // Expired single-part ticket: restart this file, not all files.
+            const old=await assetsApi.get(ticket.asset_id).catch(()=>null);
+            if(old?.upload_status==="pending")await assetsApi.remove(ticket.asset_id);
+            uploadTickets.current.delete(key);
+            ticket=undefined;
           }
         }
+        if(!ticket){
+          ticket=await assetsApi.presign({filename:file.name,mime_type:file.mime,kind:file.kind,size_bytes:prepared.size,project_id:projectId});
+          uploadTickets.current.set(key,ticket);
+        }
+        await uploadAndConfirm(prepared,ticket,setUploadProgress);
+        uploadTickets.current.delete(key);
         setPicked(old=>old.filter(x=>x.uri!==file.uri));
       }
+      setUploadProgress(null);
       let selectedReferenceId=referenceId;
       if(mode==="ai"&&reference)selectedReferenceId=await uploadReference(projectId,reference);
       let list=(await assetsApi.list({project_id:projectId,limit:100,include_references:true})).items;
@@ -216,7 +238,7 @@ export default function CreateVideo() {
         setState(s);setSelectedSequenceId(s.active_sequence_id);
       }
       await render(projectId,s,undefined,s.active_sequence_id);
-    } catch(e){if((e as {code?:string})?.code==="ai.clarification_required")setClarification({kind:"create",question:message(e)});else setError(message(e)); if(projectId)void assetsApi.list({project_id:projectId,limit:100,include_references:true}).then(r=>setAssets(r.items)).catch(()=>{});} finally{inFlight.current=false;setPhase(null);}
+    } catch(e){if((e as {code?:string})?.code==="ai.clarification_required")setClarification({kind:"create",question:message(e)});else setError(message(e)); if(projectId)void assetsApi.list({project_id:projectId,limit:100,include_references:true}).then(r=>setAssets(r.items)).catch(()=>{});} finally{inFlight.current=false;setPhase(null);setUploadProgress(null);}
   }
   async function prepareChange(override?:string){
     const request=override??change;
@@ -241,6 +263,15 @@ export default function CreateVideo() {
     if(!id||undoVersion===null||busy||!state)return;
     setError("");setPhase("plan");
     try{const s=await api<ProjectState>("/projects/"+id+"/versions/"+undoVersion+"/restore",{method:"POST",body:{expected_version:state.version}});setUndoVersion(null);await render(id,s);}catch(e){setError(message(e));}finally{setPhase(null);}
+  }
+  async function saveOrShare(action:"save"|"share"){
+    if(!id||!state||!result||busy||inFlight.current||result.project_state_version!==state.version)return;
+    inFlight.current=true;setError("");setPhase("downloadExport");
+    try{
+      const fresh=await exportsApi.get(id,result.id);
+      await deliverExport(fresh,action);
+      if(action==="save"&&Platform.OS!=="web")Alert.alert(t("savedPhotos"));
+    }catch(e){setError(message(e));}finally{inFlight.current=false;setPhase(null);}
   }
   if(authLoading||localeLoading)return <ActivityIndicator/>;
   if(!user)return <Redirect href="/"/>;
@@ -302,14 +333,14 @@ export default function CreateVideo() {
         <Button label={t("repurposePreviewAll")} variant="secondary" disabled={busy} onPress={()=>void renderAllPreviews()}/>
         {batchProgress&&<Text style={{color:colors.textMedium}}>{batchProgress}</Text>}
       </View>}
-      {phase&&<View style={{gap:10,alignItems:"center",padding:18}}><ActivityIndicator color={colors.aiAccent}/><Text style={{color:colors.textHigh}}>{t(phase)}</Text></View>}
+      {phase&&<View style={{gap:10,alignItems:"center",padding:18}}><ActivityIndicator color={colors.aiAccent}/><Text style={{color:colors.textHigh}}>{t(phase)}{phase==="upload"&&uploadProgress!==null?" · "+Math.round(uploadProgress*100)+"%":""}</Text></View>}
       {error!==""&&<View style={{padding:14,borderRadius:12,backgroundColor:colors.surface1,gap:6}}><Text style={{color:colors.danger}}>{t("retry")}</Text><Text selectable style={{color:colors.textMedium,fontSize:12}}>{error}</Text></View>}
       {hasEdit&&!url&&!busy&&<Button label={t("preview")} onPress={()=>create("render")}/>}
       {url&&<>
         <View style={{height:360,backgroundColor:"#000",borderRadius:16,overflow:"hidden"}}>
           <VideoPreview url={url} protectedPreview={isPreview} />
         </View>
-        {isPreview?<><Text style={{color:colors.textMedium}}>{t("previewHelp")}</Text><Button testID="approve-final-export" label={t("approveExport")} disabled={busy||result?.qa_status==="failed"} onPress={()=>void approveExport()}/></>:<Button label={t("watch")} disabled={busy} onPress={()=>void Linking.openURL(url).catch(()=>Alert.alert(t("retry")))}/>}
+        {isPreview?<><Text style={{color:colors.textMedium}}>{t("previewHelp")}</Text><Button testID="approve-final-export" label={t("approveExport")} disabled={busy||result?.qa_status==="failed"} onPress={()=>void approveExport()}/></>:<>{Platform.OS==="ios"&&<Button label={t("savePhotos")} disabled={busy||result?.qa_status==="failed"} onPress={()=>void saveOrShare("save")}/>}<Button label={t(Platform.OS==="web"?"watch":"shareVideo")} disabled={busy||result?.qa_status==="failed"} onPress={()=>void saveOrShare("share")}/></>}
         {result?.qa_status==="failed"&&<Text style={{color:colors.danger}}>{t("retry")} (quality check failed)</Text>}
       </>}
       {hasEdit&&<>

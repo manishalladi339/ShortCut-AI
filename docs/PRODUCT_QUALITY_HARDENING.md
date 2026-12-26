@@ -75,3 +75,18 @@ only through explicit user decisions, and never fabricate missing speech.
   those sources. Mixed spaces, rotation, opacity, and artistic grades remain
   on SDR; HDR mastering/dynamic metadata and physical playback are not certified.
 - Regression tests cover decoded PQ fidelity and post-fade colour retention.
+
+## Seventh implementation batch
+- Native creation/reference uploads now use Expo file-based PUT transfers, with
+  native byte-progress reporting. The browser path is unchanged. Retry uses the
+  same ticket within the screen session; confirm completed binaries before
+  retransmission. Pending objects can be confirmed when reopening a project.
+- Server rejects incomplete pending uploads whose byte count differs from the
+  declared size. This is not a cryptographic integrity check or true multipart
+  byte-offset resume; interrupted single-part transfers still restart the file.
+- Clean exports can be downloaded to temporary native storage, saved to iOS
+  Photos, or shared via the native share sheet. Preview and failed-QA artifacts
+  are rejected by the delivery helper; temporary files are cleaned up.
+- SDK55 package versions follow Expo's SDK-specific documentation. On the local
+  SDK58 branch use expo install for the corresponding package versions; do not
+  replace that branch's tested Expo/capture configuration. Device tests pending.

@@ -175,3 +175,23 @@ def test_local_stream_limit_and_disconnect_leave_existing_object(tmp_path, monke
         asyncio.run(assets.local_put("test.mp4", Interrupted()))
     assert storage.local_path("test.mp4").read_bytes() == b"old"
     assert list(tmp_path.iterdir()) == [storage.local_path("test.mp4")]
+
+
+
+def test_partial_upload_cannot_be_confirmed_and_full_retry_recovers(api_url, base_url, session, fresh_user):
+    headers=fresh_user["auth_headers"]
+    r=session.post(f"{api_url}/assets/presign-upload",headers=headers,
+        json={"filename":"TEST_partial.mp4","kind":"video","mime_type":"video/mp4","size_bytes":9})
+    assert r.status_code==201,r.text
+    ticket=r.json()
+    url=ticket["upload_url"]
+    if url.startswith("/"):
+        url=base_url+url
+    assert requests.put(url,data=b"abc",headers=ticket["upload_headers"],timeout=20).ok
+    confirmation=session.post(f"{api_url}/assets/{ticket['asset_id']}/confirm",headers=headers,json={})
+    assert confirmation.status_code==400,confirmation.text
+    assert confirmation.json()["error"]["code"]=="asset.incomplete_upload"
+    assert requests.put(url,data=b"abcdefghi",headers=ticket["upload_headers"],timeout=20).ok
+    confirmation=session.post(f"{api_url}/assets/{ticket['asset_id']}/confirm",headers=headers,json={})
+    assert confirmation.status_code==200,confirmation.text
+    assert confirmation.json()["size_bytes"]==9
