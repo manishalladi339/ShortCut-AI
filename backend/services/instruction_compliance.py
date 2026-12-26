@@ -57,6 +57,21 @@ def inspect_requirements(*, operations, body, ticks_per_second):
             style = cue.get("style") or {}
             if style.get("output_language") != prefs.caption_language and style.get("original_language") != prefs.caption_language:
                 issue("intent.caption_language","A spoken subtitle lacks the requested language provenance.")
+    if body.include_captions and prefs.caption_granularity=="word":
+        narration_words=prefs.caption_source=="narration" or (prefs.caption_source=="auto" and bool(prefs.voiceover_language))
+        expected_source="narration_transcript" if narration_words else "transcript"
+        expected_timing="local_asr_word_timestamps" if narration_words else "provider_word_timestamps"
+        if not speech:
+            issue("intent.word_captions_missing","No measured word-level subtitles were produced.")
+        previous_end=-1
+        for cue in sorted(speech,key=lambda c:(c["start"],c["duration"])):
+            style=cue.get("style") or {}
+            if (style.get("source")!=expected_source or style.get("timing_quality")!=expected_timing
+                or style.get("caption_granularity")!="word" or len(str(cue.get("text") or "").split())!=1
+                or cue["start"]<previous_end
+                or (prefs.caption_language!="original" and style.get("original_language")!=prefs.caption_language)):
+                issue("intent.word_captions_unverified","Word subtitles must use measured, non-overlapping timing in the actual speech language.")
+            previous_end=max(previous_end,cue["start"]+cue["duration"])
     if not body.reference_color_grading and any((c.get("metadata") or {}).get("reference_color_grade","natural") != "natural" for c in visual):
         issue("intent.unrequested_grade","A colour grade was applied without permission.")
     if not body.smart_reframe and any((c.get("metadata") or {}).get("reframe") for c in visual):
