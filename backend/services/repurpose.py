@@ -398,7 +398,8 @@ def create_sequence(row, asset, record, index, requested_count, body):
         for cue in measured:
             cues.append(CaptionCue(id=str(uuid.uuid4()),start=cue["start"],duration=cue["duration"],
                 text=cue["text"],style={"source":"transcript","original_text":cue["text"],
-                "timing_quality":cue["timing_quality"],"preset":"social"}))
+                "timing_quality":cue["timing_quality"],"preset":"social",
+                **({"measured_word_spans":cue["measured_word_spans"]} if cue.get("measured_word_spans") else {})}))
     tracks=[Track(id=str(uuid.uuid4()),kind="video",name="Video 1",clips=clips),
             Track(id=str(uuid.uuid4()),kind="overlay",name="Overlays"),
             Track(id=str(uuid.uuid4()),kind="audio",name="Audio 1"),
