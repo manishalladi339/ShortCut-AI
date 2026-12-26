@@ -7,6 +7,7 @@ global ripple semantics so synchronized timeline content cannot silently drift.
 from __future__ import annotations
 
 import re
+import math
 import uuid
 from copy import deepcopy
 from typing import Any
@@ -94,39 +95,53 @@ def _derive_scope(
     total_sec = max(0.1, _timeline_end_ticks(sequence) / tps)
     lowered = instruction.lower()
 
+    def bounded(start, end):
+        if not all(math.isfinite(v) for v in (start,end)) or start < 0 or end <= start or start >= total_sec:
+            raise ValueError("The requested time range is invalid or outside this video.")
+        return start, min(end,total_sec)
+
     if explicit_start_sec is not None or explicit_end_sec is not None:
-        start = min(max(0.0, float(explicit_start_sec or 0.0)), max(0.0, total_sec - 0.001))
-        requested_end = float(explicit_end_sec if explicit_end_sec is not None else total_sec)
-        end = min(max(start + 0.001, requested_end), total_sec)
-        return start, end
+        return bounded(float(explicit_start_sec or 0.0),
+                       float(explicit_end_sec if explicit_end_sec is not None else total_sec))
 
-    first_match = re.search(
-        r"(?:first|opening|intro(?:duction)?)\s+"
-        r"(\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|"
-        r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|"
-        r"nineteen|twenty)\s*(?:s|sec|secs|seconds?)",
-        lowered,
-    )
-    if first_match:
-        return 0.0, min(total_sec, _duration_token_value(first_match.group(1)))
+    # Recognize explicit clock/second ranges before any intro/outro defaults.
+    token = r"(?:\d{1,3}:\d{2}(?::\d{2})?|\d+(?:\.\d+)?|" + "|".join(_NUMBER_WORDS) + r")"
+    unit = r"\s*(?:seconds?|secs?|s)?"
+    def seconds(value):
+        if ":" in value:
+            parts = list(map(int,value.split(":")))
+            if any(v >= 60 for v in parts[1:]):
+                raise ValueError("Invalid clock timestamp.")
+            return float(sum(v*60**i for i,v in enumerate(reversed(parts))))
+        return _duration_token_value(value)
 
+    ranges = list(re.finditer(
+        rf"\b(?:from\s+({token}){unit}\s+to\s+({token}){unit}|"
+        rf"between\s+({token}){unit}\s+and\s+({token}){unit})\b",lowered))
+    ranges += list(re.finditer(rf"(?<![\w.])({token}){unit}\s*[-–—]\s*({token}){unit}(?![\w.])",lowered))
+    if len(ranges)>1:
+        raise ValueError("Please request one time range at a time.")
+    if ranges:
+        values=[v for v in ranges[0].groups() if v is not None]
+        return bounded(seconds(values[0]), seconds(values[1]))
+
+    first_last = list(re.finditer(
+        rf"\b(first|opening|intro(?:duction)?|last|final|ending)\s+({token})\s*(?:seconds?|secs?|s)\b",lowered))
+    if len(first_last)>1:
+        raise ValueError("Please request one time range at a time.")
+    if first_last:
+        kind,value=first_last[0].groups()
+        length=seconds(value)
+        return bounded(max(0.,total_sec-length),total_sec) if kind in {"last","final","ending"} else bounded(0.,length)
+
+    # An unresolved local reference is not permission to edit the whole video.
+    if re.search(r"\b(?:between|from|at|after|before)\s+(?:\d|"+ "|".join(_NUMBER_WORDS) +r"\b)",lowered) or re.search(
+            r"\b(?:this|that|the selected|the current)\s+(?:shot|clip|section|part|segment)\b|\b(?:middle|halfway)\b|\b(?:first|last|final)\s+\d",lowered):
+        raise ValueError("Please specify one exact time range, such as from 5 to 10 seconds.")
     if any(term in lowered for term in ("intro", "opening", "beginning")):
         return 0.0, min(total_sec, 10.0)
-
-    last_match = re.search(
-        r"(?:last|final|ending)\s+"
-        r"(\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|"
-        r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|"
-        r"nineteen|twenty)\s*(?:s|sec|secs|seconds?)",
-        lowered,
-    )
-    if last_match:
-        length = _duration_token_value(last_match.group(1))
-        return max(0.0, total_sec - length), total_sec
-
     if any(term in lowered for term in ("ending", "outro", "at the end")):
         return max(0.0, total_sec - 10.0), total_sec
-
     return 0.0, total_sec
 
 
@@ -799,7 +814,8 @@ def _caption_operations(
     captions = [
         cue
         for cue in sequence.get("captions") or []
-        if _contained(
+        if (cue.get("style") or {}).get("source") not in {"generated_overlay","voiceover_disclosure"}
+        and _contained(
             int(cue.get("start") or 0),
             int(cue.get("duration") or 0),
             scope_start,
@@ -1451,6 +1467,8 @@ def apply_constrained_operations(
             )
             if not cue:
                 raise ValueError("Proposal target caption no longer exists")
+            if (cue.get("style") or {}).get("source") == "voiceover_disclosure":
+                raise ValueError("The synthetic narration disclosure must remain visible.")
             if op == "remove_caption":
                 sequence["captions"] = [
                     item

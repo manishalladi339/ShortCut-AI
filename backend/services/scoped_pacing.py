@@ -29,7 +29,7 @@ def _retime_factor(instruction: str) -> float | None:
     if not requested:
         return None
 
-    explicit = re.search(r"\b(1(?:\.\d+)?|2(?:\.0+)?)\s*[x×]\b", lowered)
+    explicit = re.search(r"(?<![\w.])(\d+(?:\.\d+)?|\.\d+)\s*[x×](?!\w)", lowered)
     if explicit:
         factor = float(explicit.group(1))
         if factor < 1.05 or factor > 1.5:

@@ -251,3 +251,15 @@ only through explicit user decisions, and never fabricate missing speech.
 - Added real generated-media tests and made browser smoke report creation
   errors directly instead of timing out waiting for a player. Browser test
   footage is unchanged; the complete flow must be rerun before qualification.
+
+## Twenty-fourth implementation batch (USP prompt audit)
+- Explicit middle intervals in conversational revisions are recognized and
+  invalid/out-of-range or unresolved scopes reject rather than silently applying
+  globally. Supports second ranges, clock timestamps and a single first/last
+  duration. Compound unresolved ranges require clarification.
+- Unsupported speed factors no longer silently use the default speed-up.
+- Ordinary subtitle removal/restyling excludes independent title overlays and
+  synthetic narration disclosures. The latter cannot be changed via ordinary
+  caption proposal operations. Added prompt-derived regression checks.
+- Interpretation of free text remains model-dependent; prompt contracts are not
+  evidence of actual live provider behaviour.

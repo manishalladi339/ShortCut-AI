@@ -733,3 +733,34 @@ def test_motion_refuses_clip_that_crosses_requested_scope_boundary():
         assert "no matching timeline items" in str(exc)
     else:
         raise AssertionError("motion must not leak outside the approved scope")
+
+
+def test_middle_range_prompt_changes_only_matching_caption():
+    state=_state()
+    for instruction in ("Make captions smaller between 10 and 20 seconds",
+                        "Make captions smaller from 00:10 to 00:20",
+                        "Make captions smaller 10–20 seconds"):
+        proposal=build_constrained_proposal(project_id="project-1",user_id="user-1",state=state,instruction=instruction)
+        assert (proposal["scope_start_sec"],proposal["scope_end_sec"])==(10,20)
+        assert [op["payload"]["caption_id"] for op in proposal["operations"]]==["cap-2"]
+
+
+def test_unresolved_or_invalid_scope_never_falls_back_to_whole_video():
+    import pytest
+    for instruction in ("Make captions smaller at 12 seconds",
+                        "Make captions smaller in that section",
+                        "Make captions smaller between 15 and 5 seconds",
+                        "Make captions smaller between 30 and 40 seconds",
+                        "Make captions smaller from 1 to 4 seconds and from 12 to 15 seconds"):
+        with pytest.raises(ValueError):
+            build_constrained_proposal(project_id="project-1",user_id="user-1",state=_state(),instruction=instruction)
+
+
+def test_remove_subtitles_does_not_remove_title_or_synthetic_disclosure():
+    state=_state()
+    seq=state["sequences"][0]
+    for name in ("generated_overlay","voiceover_disclosure"):
+        seq["captions"].append({"id":name,"start":0,"duration":1000,"text":"Label","style":{"source":name}})
+    proposal=build_constrained_proposal(project_id="project-1",user_id="user-1",state=state,instruction="Remove captions")
+    result=apply_constrained_operations(state=state,operations=proposal["operations"])
+    assert {c["id"] for c in result["sequences"][0]["captions"]}=={"generated_overlay","voiceover_disclosure"}

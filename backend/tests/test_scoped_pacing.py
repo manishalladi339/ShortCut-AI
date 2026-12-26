@@ -273,3 +273,11 @@ def test_pacing_factor_above_quality_cap_is_rejected():
         assert "1.05x to 1.50x" in str(exc)
     else:
         raise AssertionError("unsafe pacing factor should be rejected")
+
+
+def test_unsupported_speed_factors_do_not_silently_use_default():
+    import pytest
+    for factor in ("3x","0.8x","2.5x",".5x","10x"):
+        with pytest.raises(ValueError):
+            pacing_operations(instruction="Make this section faster at "+factor,
+                              sequence=_sequence(),scope_start=0,scope_end=10000)
