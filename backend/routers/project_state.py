@@ -316,9 +316,9 @@ def _apply_operation(state: dict, edit: EditOperation) -> dict:
         right["source_duration"] = right_source_duration
         right["transition_in"] = None
         right["transition_out"] = original_transition_out
-        for key in ("reference_visual_only_fade_out","reference_fade_out_sec"):
+        for key in ("reference_visual_only_fade_out","reference_fade_out_sec","reference_internal_dip_out"):
             clip.get("metadata",{}).pop(key,None)
-        for key in ("reference_visual_only_fade_in","reference_fade_in_sec"):
+        for key in ("reference_visual_only_fade_in","reference_fade_in_sec","reference_internal_dip_in"):
             right.get("metadata",{}).pop(key,None)
         track["clips"].append(right)
 
@@ -358,7 +358,7 @@ def _apply_operation(state: dict, edit: EditOperation) -> dict:
                 clip["metadata"] = {**clip.get("metadata", {}), **p["metadata"]}
             for side in ("in","out"):
                 if "transition_"+side in p:
-                    for key in ("reference_visual_only_fade_"+side,"reference_fade_"+side+"_sec"):
+                    for key in ("reference_visual_only_fade_"+side,"reference_fade_"+side+"_sec","reference_internal_dip_"+side):
                         clip.get("metadata",{}).pop(key,None)
 
         try:
