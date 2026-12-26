@@ -184,3 +184,24 @@ def test_durable_undo_redo_targets_are_scoped_and_version_safe(api_url,session,f
     changed=session.post(base+"/operations",headers=headers,json={"expected_version":redo["version"],
         "operation":"rename_sequence","payload":{"sequence_id":sid,"name":"New name"}}).json()
     assert targets()=={"version":changed["version"],"undo_version":None,"redo_version":None}
+
+
+def test_telugu_direct_caption_revision_requires_review_and_preserves_timing(api_url,session,fresh_user):
+    headers=fresh_user["auth_headers"]
+    project,state=_create_project_with_caption(api_url,session,headers)
+    original=state["sequences"][0]["captions"][0]
+    response=session.post(f"{api_url}/projects/{project['id']}/constrained-edits",headers=headers,
+        json={"instruction":"క్యాప్షన్లు చిన్నగా చేయండి","locale":"te"})
+    assert response.status_code==200,response.text
+    proposal=response.json()
+    assert proposal["normalized_instruction"]=="make captions smaller"
+    assert proposal["localized_interpretation"]
+    assert proposal["interpreted_intents"]==["restyle_captions"]
+    unchanged=session.get(f"{api_url}/projects/{project['id']}/state",headers=headers).json()
+    assert unchanged["version"]==state["version"]
+    applied=session.post(f"{api_url}/projects/{project['id']}/constrained-edits/{proposal['id']}/apply",
+        headers=headers,json={"expected_version":state["version"]})
+    assert applied.status_code==200,applied.text
+    cue=applied.json()["sequences"][0]["captions"][0]
+    assert cue["style"]["size_scale"]==.85
+    assert (cue["text"],cue["start"],cue["duration"])==(original["text"],original["start"],original["duration"])
