@@ -192,3 +192,16 @@ def test_mixed_tagged_sdr_and_hdr_use_common_color_space_without_unrequested_gra
         assert len(expected)==len(actual)==160*90*3//2
         for lo,hi in [(0,160*90),(160*90,160*90*5//4),(160*90*5//4,len(expected))]:
             assert sum(abs(expected[j]-actual[j]) for j in range(lo,hi))/(hi-lo)/255<.045
+
+
+def test_early_color_preflight_rejects_only_incompatible_original_video():
+    from services.video_color import source_color_error
+    unsupported={"dolby_vision":{"dv_profile":5,"bl_present_flag":1,"dv_bl_signal_compatibility_id":0}}
+    compatible={"dolby_vision":{"dv_profile":8,"bl_present_flag":1,"dv_bl_signal_compatibility_id":4},
+                "color_transfer":"arib-std-b67","color_primaries":"bt2020"}
+    assert source_color_error("video",unsupported)
+    assert source_color_error("video",{"dolby_vision":{}})
+    assert source_color_error("video",compatible) is None
+    assert source_color_error("video",{}) is None
+    assert source_color_error("video",None) is None
+    assert source_color_error("audio",unsupported) is None
