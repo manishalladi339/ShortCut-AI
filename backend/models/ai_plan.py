@@ -135,6 +135,7 @@ class CreateAIEditPlanRequest(BaseModel):
     reference_asset_id: str | None = Field(default=None, max_length=120)
     reference_asset_ids: list[str] = Field(default_factory=list, max_length=3)
     reference_color_grading: bool = False
+    reference_transitions: bool = False
     audio_cleanup: Literal["off", "light", "strong", "isolate_voice"] = "off"
     story_strategy: Literal["auto", "speech", "process"] = "auto"
     reel_count: int = Field(default=1, ge=1, le=MAX_REPURPOSE_REELS)
@@ -177,6 +178,10 @@ class CreateAIEditPlanRequest(BaseModel):
 
     @model_validator(mode="after")
     def director_mode_limits(self) -> "CreateAIEditPlanRequest":
+        if self.reference_transitions and not (self.reference_asset_id or self.reference_asset_ids):
+            raise ValueError("Reference transitions require an authorized reference video")
+        if self.reference_transitions and (self.preserve_all_source or self.required_visual_action):
+            raise ValueError("Reference fades cannot obscure preserve-all or action-only footage")
         if self.audio_cleanup=="isolate_voice" and self.output_languages.original_audio=="mute":
             raise ValueError("Voice isolation requires audible original audio")
         if self.music_beat_sync and not self.music_asset_id:
