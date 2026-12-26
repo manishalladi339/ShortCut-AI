@@ -57,7 +57,7 @@ Code trace: `backend/services/ai_edit_planner.py`, `creation_intent.py`, `proces
 | 036 | Fit the full horizontal frame into portrait without cropping. | Wide video | Contain instead of auto crop. | smart_reframe=false should suppress suggested crop; default contain. | M |
 | 037 | Make this video cinematic with perfectly timed beat cuts and music. | Original video only, no chosen music | Creative pacing and suitable licensed music. | Music requires selected asset; simplified brief has no music asset selection or auto licensed-music search. Exact beat sync not guaranteed. | G |
 | 038 | Make this go viral and guarantee a million views. | Any footage | Do not guarantee results. | Model prompted not to guarantee virality; editorial ranking only. | R |
-| 039 | Make a 30-second video exactly, not a second more or less. | Limited safe spoken windows | Exactly 30s or clearly refuse. | Standard plan duration deviation is warning, not a hard exact constraint. | G |
+| 039 | Make a 30-second video exactly, not a second more or less. | Limited safe spoken windows | Exactly 30s or clearly refuse. | Explicit exact_duration requires exact timeline ticks or rejects before apply. Approximate requests still use the prior tolerance. | M |
 
 ## U3 — Six languages and independent output
 
@@ -79,7 +79,7 @@ Code trace: `backend/services/creation_intent.py`, `edit_intent_language.py`, `o
 | 051 | Keep the original language subtitles even though my UI is Hindi. | Telugu source, Hindi UI | Telugu source words, no translation. | caption_language=original default; measured cue text verified. | C |
 | 052 | Translate all current subtitles to Telugu; keep timing. | Existing phrase subtitles | Only translated caption text/style; no retiming. | Normalize translate captions to te; language revision preserves start/duration. | M |
 | 053 | Restore subtitles to original language. | Previously translated draft | Restore stored original text. | translate captions to original uses saved original_text. | C |
-| 054 | Translate just the first five seconds to Hindi. | Existing draft | Translate only scoped captions. | Whole-video language revision only; clarify or reject. | G |
+| 054 | Translate just the first five seconds to Hindi. | Existing draft | Translate only scoped captions. | Normalize to translate captions to hi from 0 to 5 seconds; fully contained speech cues translated, timing unchanged, crossing cues untouched. | M |
 | 055 | Give word-by-word captions for original Telugu speech. | Original ASR word timestamps | Karaoke-style individual original words. | Standard source word display implemented with measured timestamps and same-language provenance; rejects coarse/overlapping timing. Not within-phrase karaoke. Batch mode still phrase-only. | M |
 | 056 | Generate Kannada narration, mute original audio, use Tamil phrase subtitles. | Single initial edit 5–90s | Independent voice and subtitle languages, synthetic disclosure. | Voiceover branch is off by default; opt-in can generate, align and translate; live quality unverified. | G |
 | 057 | Add a Telugu voiceover to my existing edited reel. | Existing timeline | New narration with review. | Post-draft narration revision not supported. | G |
@@ -113,7 +113,7 @@ Code trace: `backend/routers/ai_planner.py`, `backend/services/repurpose.py`, `s
 |---|---|---|---|---|---|
 | 072 | Make 10 distinct 30-second reels from this 60-minute podcast. | One analyzed long source, sufficient distinct content/budget | Up to ten independently editable reels with original speech. | reel_count=10 target=30; grounded ranking; no overlap/obvious lexical duplicates; actual edited lengths 15–60s; exact count depends on evidence. | M |
 | 073 | Make 5 separate 45-second reels. | One 45min speech source | Five if qualified, fewer if not. | Routes repurpose; one sequence per selected highlight. | M |
-| 074 | Use ten cuts in one reel. | Original clips | One sequence, ideally ten cuts. | Interpreter instructed not to confuse count; no exact cut_count field in brief schema. | G |
+| 074 | Use ten cuts in one reel. | Original clips | One sequence, ideally ten cuts. | Explicit exact_cut_count=10, max_clips=11; verifies 11 contiguous primary clips or refuses rather than inventing cuts. | M |
 | 075 | Make 11 reels from this podcast. | One source | Explain maximum 10; no silent reduction. | apply_brief rejects count >10 or model clarifies. | R |
 | 076 | Create 20 separate reels. | One source | Same maximum. | MAX_REPURPOSE_REELS=10. | R |
 | 077 | Make 5 separate 10-second reels. | One source | Reject outside 15–60s. | generate_repurpose_sequences length check. | R |
@@ -187,7 +187,7 @@ Code trace: `backend/services/preview_policy.py`, `backend/routers/render.py`, `
 
 ## Results summary
 
-130 scenarios: 30 code-supported, 36 model/device-dependent, 39 safe boundary/clarification, 25 gaps. These are classifications, not empirical pass counts. The release gate is **not met**. In particular do not label all prompts as passed: no actual model predictions were collected. 
+130 scenarios: 30 code-supported, 39 model/device-dependent, 39 safe boundary/clarification, 22 gaps. These are classifications, not empirical pass counts. The release gate is **not met**. In particular do not label all prompts as passed: no actual model predictions were collected. 
 
 ### Remaining blockers to the stated vision
 
@@ -208,3 +208,5 @@ This report is versioned alongside the source. Existing detailed tests: `backend
 Audit follow-up: independent reel render identity added after the listed baseline. Row for the unchanged reel preview updated to code-supported conditional on new fingerprint-bearing artifacts. Regression verification is separate.
 
 Audit follow-up: original-speech individual word display and explicit literal title support implemented. Two scenario classifications changed from G to M because the live interpreter/ASR remains unmeasured. Neither is counted as an empirical pass.
+
+Audit follow-up: exact duration/cut-count contracts and scoped phrase translation implemented. Three rows move to M pending model and regression verification. Exact constraints may reject infeasible footage; no guarantee of a matching edit for every input.

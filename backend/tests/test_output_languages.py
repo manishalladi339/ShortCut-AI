@@ -139,3 +139,23 @@ def test_source_word_mode_same_language_without_translation(monkeypatch):
     with pytest.raises(HTTPException):
         asyncio.run(output_languages.prepare_output_languages(plan,state,
             OutputLanguagePreferences(caption_language="hi",caption_granularity="word")))
+
+
+def test_scoped_translation_only_changes_fully_contained_cues(monkeypatch):
+    import asyncio
+    from services import output_languages
+    from services.constrained_editing import apply_constrained_operations
+    async def fake_copy(**kwargs):
+        assert kwargs["payload"]["captions"]==[{"text":"Add salt","seconds":2}]
+        return {"captions":["नमक डालें"],"overlay":"","narration":"","key":"mock"}
+    monkeypatch.setattr(output_languages,"localized_copy",fake_copy)
+    state={"active_sequence_id":"s","sequences":[{"id":"s","timebase":{"numerator":1000,"denominator":1},
+        "captions":[{"id":"a","start":1000,"duration":2000,"text":"Add salt"},
+                    {"id":"b","start":4000,"duration":2000,"text":"Crossing"},
+                    {"id":"c","start":7000,"duration":1000,"text":"Later"}]}]}
+    _,ops,_=asyncio.run(output_languages.caption_language_revision(user_id="u",project_id="p",
+        state=state,instruction="translate captions to hi from 0 to 5 seconds"))
+    assert [op["payload"]["caption_id"] for op in ops]==["a"]
+    changed=apply_constrained_operations(state=state,operations=ops)
+    assert [(c["text"],c["start"],c["duration"]) for c in changed["sequences"][0]["captions"]]==[
+        ("नमक डालें",1000,2000),("Crossing",4000,2000),("Later",7000,1000)]

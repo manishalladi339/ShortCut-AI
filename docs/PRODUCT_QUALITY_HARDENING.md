@@ -301,3 +301,7 @@ only through explicit user decisions, and never fabricate missing speech.
   need a generated-copy call. Same-language measured subtitles avoid unnecessary
   translation when source language metadata is known. ASR/model accuracy and
   native-script layout remain live acceptance gates.
+
+## Twenty-ninth implementation batch
+- Explicit exact duration/cut-count requirements now survive interpretation and have independent compliance gates. The planner can try selecting the specified number of primary clips; it refuses infeasible exact requirements rather than padding or splitting speech to manufacture compliance.
+- Single-interval subtitle language revisions operate on fully contained spoken cues only, preserving timing and independent overlays. Crossing cues remain unchanged; no partial text translation without timing evidence.

@@ -61,3 +61,15 @@ def test_caption_must_fit_final_timeline():
     r=inspect([video(),op("add_caption",start=9900,duration=200,text="end")])
     assert r["status"]=="failed"
     assert [x["code"] for x in r["issues"]]==["intent.caption_bounds"]
+
+
+def test_exact_duration_refuses_shorter_edit_instead_of_padding():
+    assert inspect([video(duration=9999)],exact_duration=True)["status"]=="failed"
+    assert inspect([video()],exact_duration=True)["status"]=="passed"
+
+
+def test_exact_cut_count_requires_contiguous_primary_clips():
+    clips=[video(duration=5000),video(timeline_start=5000,duration=5000)]
+    assert inspect(clips,exact_cut_count=1)["status"]=="passed"
+    assert inspect(clips,exact_cut_count=2)["status"]=="failed"
+    assert inspect([video(duration=4000),clips[1]],exact_cut_count=1)["status"]=="failed"

@@ -270,16 +270,19 @@ async def prepare_output_languages(plan: dict, state: dict, prefs: OutputLanguag
 
 async def caption_language_revision(*, user_id, project_id, state, instruction,
                                     scope_start_sec=None, scope_end_sec=None):
-    match = re.fullmatch(r"translate captions to (en|hi|te|ta|kn|ml|original)", instruction.strip().lower())
+    match = re.fullmatch(r"translate captions to (en|hi|te|ta|kn|ml|original)(?:\s+(from\s+\d+(?:\.\d+)?\s+to\s+\d+(?:\.\d+)?\s+seconds))?", instruction.strip().lower())
     if not match:
         return None
-    if scope_start_sec is not None or scope_end_sec is not None:
-        raise _error("Please request a whole-video caption translation.")
+    from services.constrained_editing import _derive_scope, _contained
     lang = match.group(1)
     sequence = _sequence(state)
     tps = sequence["timebase"]["numerator"] / sequence["timebase"]["denominator"]
+    start,end=_derive_scope(instruction=instruction,sequence=sequence,
+        explicit_start_sec=scope_start_sec,explicit_end_sec=scope_end_sec)
+    bounds=(round(start*tps),round(end*tps))
     cues = [c for c in sequence.get("captions", [])
-            if (c.get("style") or {}).get("source") not in {"generated_overlay", "voiceover_disclosure"}]
+            if (c.get("style") or {}).get("source") not in {"generated_overlay", "voiceover_disclosure"}
+            and _contained(int(c.get("start",0)),int(c["duration"]),*bounds)]
     if not cues:
         raise _error("There are no spoken captions to translate in this draft.")
     cache_fields = {}

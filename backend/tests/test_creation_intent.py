@@ -38,3 +38,12 @@ def test_blank_creator_brief_requests_content_aware_defaults():
     assert "Telugu" not in creator_brief(body)
     assert body.output_languages.caption_language=="original"
     assert creator_brief(CreateAIEditPlanRequest(objective="Keep my original voice"))=="Keep my original voice"
+
+
+def test_exact_duration_and_cut_count_structured():
+    import json
+    body=CreateAIEditPlanRequest(locale="en",objective="Exactly 30 seconds and ten cuts")
+    parsed=apply_brief(body,json.dumps({"objective":"Thirty seconds, ten cuts",
+        "target_duration_sec":30,"exact_duration":True,"exact_cut_count":10}))
+    assert parsed.exact_duration and parsed.exact_cut_count==10
+    assert parsed.max_clips==11 and parsed.reel_count==1

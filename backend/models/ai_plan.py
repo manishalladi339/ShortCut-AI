@@ -142,6 +142,8 @@ class CreateAIEditPlanRequest(BaseModel):
     target_audience: str | None = Field(default=None, max_length=500)
     director_mode: Literal["standard", "multi_asset"] = "standard"
     target_duration_sec: float = Field(default=45.0, ge=5.0, le=900.0)
+    exact_duration: bool = False
+    exact_cut_count: int | None = Field(default=None, ge=0, le=79)
     max_clips: int = Field(default=8, ge=1, le=80)
     min_source_assets: int = Field(default=3, ge=1, le=12)
     max_source_share: float = Field(default=0.55, ge=0.20, le=1.0)
@@ -170,6 +172,10 @@ class CreateAIEditPlanRequest(BaseModel):
 
     @model_validator(mode="after")
     def director_mode_limits(self) -> "CreateAIEditPlanRequest":
+        if self.exact_cut_count is not None:
+            limit=29 if self.director_mode=="standard" else 79
+            if self.exact_cut_count>limit:
+                raise ValueError("Requested cut count exceeds the editor's capacity")
         if self.director_mode == "standard":
             if self.target_duration_sec > 300:
                 raise ValueError(

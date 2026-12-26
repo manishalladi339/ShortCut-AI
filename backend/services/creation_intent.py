@@ -17,7 +17,7 @@ def apply_brief(body: CreateAIEditPlanRequest, content: str) -> CreateAIEditPlan
     try:
         data = strict_json_object(content)
         allowed = {"objective","clarification","reel_count","target_duration_sec",
-                   "include_captions","remove_dead_air","smart_reframe","music_ducking",
+                   "include_captions","remove_dead_air","smart_reframe","music_ducking","exact_duration","exact_cut_count",
                    "reference_color_grading","audio_cleanup","story_strategy","output_languages"}
         if set(data)-allowed:
             raise ValueError("Unknown editing requirement")
@@ -45,7 +45,15 @@ def apply_brief(body: CreateAIEditPlanRequest, content: str) -> CreateAIEditPlan
             if type(duration) not in (float, int) or not math.isfinite(duration) or not 5 <= duration <= (300 if body.director_mode == "standard" else 900):
                 raise ValueError("Unsupported duration")
             updates["target_duration_sec"] = duration
-        for key in ("include_captions", "remove_dead_air", "smart_reframe", "music_ducking", "reference_color_grading"):
+        cuts=data.get("exact_cut_count")
+        if cuts is not None:
+            if type(cuts) is not int or not 0<=cuts<=(29 if body.director_mode=="standard" else 79):
+                raise ValueError("Unsupported cut count")
+            updates["exact_cut_count"]=cuts
+            updates["max_clips"]=cuts+1
+        if data.get("exact_duration") is True and duration is None:
+            raise ValueError("Exact duration requires an explicit duration")
+        for key in ("include_captions", "remove_dead_air", "smart_reframe", "music_ducking", "reference_color_grading","exact_duration"):
             if key in data and data[key] is not None:
                 if type(data[key]) is not bool:
                     raise ValueError("Invalid " + key)
@@ -99,6 +107,7 @@ async def interpret_creation(body: CreateAIEditPlanRequest, context: list[dict])
         "Return JSON with objective (clear English creative brief preserving every explicit constraint), "
         f"reel_count (integer 1–{MAX_REPURPOSE_REELS} only when user requests separate finished reels, otherwise null), "
         "target_duration_sec (duration of EACH reel, number only if explicitly requested, otherwise null), include_captions, "
+        "exact_duration (true only for an explicitly strict duration), exact_cut_count (number of primary timeline cuts only when explicitly specified; ten cuts means eleven consecutive primary clips, ten clips means nine cuts; otherwise null). "
         "Distinguish ten separate reels from ten clips or cuts in one reel. A request for several reels without "
         f"a count may use 5. A request above {MAX_REPURPOSE_REELS} requires clarification explaining the maximum and asking for a supported count; never silently reduce the requested count. "
         "remove_dead_air, smart_reframe, music_ducking (boolean only if requested, otherwise null), "

@@ -27,9 +27,17 @@ def inspect_requirements(*, operations, body, ticks_per_second):
     duration = end/ticks_per_second
     if not video or end <= 0:
         issue("intent.empty_timeline","No playable source footage was selected.")
-    if abs(duration-body.target_duration_sec) > max(2.,body.target_duration_sec*.15):
+    if body.exact_duration and end != round(body.target_duration_sec*ticks_per_second):
+        issue("intent.exact_duration","The requested exact duration cannot be achieved with this grounded edit. Try a different duration or allow an approximate edit.")
+    elif abs(duration-body.target_duration_sec) > max(2.,body.target_duration_sec*.15):
         issue("intent.duration_variance",
               "The edit duration differs from the requested target; review the actual length.", "warning")
+    if body.exact_cut_count is not None:
+        ordered=sorted(video,key=lambda clip:clip["timeline_start"])
+        contiguous=bool(ordered) and ordered[0]["timeline_start"]==0 and all(
+            a["timeline_start"]+a["duration"]==b["timeline_start"] for a,b in zip(ordered,ordered[1:]))
+        if not contiguous or len(ordered)-1!=body.exact_cut_count:
+            issue("intent.exact_cut_count","The requested number of primary cuts could not be achieved without inventing or arbitrarily splitting footage.")
     if not body.include_captions and speech:
         issue("intent.unrequested_captions","Speech subtitles were added despite the request to disable them.")
     if body.include_captions and not speech and any((c.get("metadata") or {}).get("source_kind")=="transcript" or (c.get("metadata") or {}).get("speech_source") for c in video):
