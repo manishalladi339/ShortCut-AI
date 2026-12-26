@@ -81,8 +81,26 @@ async def create_ai_edit_plan(
                 raise HTTPException(503, detail="AI is not configured. Quick Cut is still available.")
             sources = await db.assets.find(
                 {"project_id": project_id, "user_id": user["id"], "processing_status": "ready", "purpose": {"$ne": "reference"}},
-                {"_id": 0, "filename": 1, "kind": 1, "duration_sec": 1},
+                {"_id": 0, "id": 1, "filename": 1, "kind": 1, "duration_sec": 1},
             ).to_list(12)
+            # Reuse existing analysis to interpret content-aware goals; no
+            # additional vision or transcription call is needed.
+            records = await db.media_intelligence.find(
+                {"project_id": project_id, "user_id": user["id"], "status": "completed",
+                 "asset_id": {"$in": [s["id"] for s in sources]}},
+                {"_id": 0, "asset_id": 1, "visual_observations": 1, "semantic_units": 1},
+            ).sort("updated_at", -1).to_list(36)
+            latest = {}
+            for record in records:
+                latest.setdefault(record["asset_id"], record)
+            for source in sources:
+                record = latest.get(source.pop("id"), {})
+                observations = record.get("visual_observations") or []
+                indices = sorted({round(i*(len(observations)-1)/3) for i in range(4)}) if observations else []
+                source["observed_actions"] = [
+                    str(observations[i].get("description") or "")[:220] for i in indices]
+                source["spoken_examples"] = [
+                    str(unit.get("text") or "")[:220] for unit in (record.get("semantic_units") or [])[:2]]
             body = await interpret_creation(body, sources)
         if body.reel_count > 1:
             raise HTTPException(409, detail={"error": {

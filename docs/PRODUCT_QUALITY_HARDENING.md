@@ -38,3 +38,14 @@ only through explicit user decisions, and never fabricate missing speech.
 - Reference color grading defaults to off and requires explicit structured opt-in.
 - Added decoded YUV sample comparison for ungraded SDR and HLG fixtures; it is
   not a guarantee of perceived color or fidelity after mixed-space compositing.
+
+## Third implementation batch
+- Creation interpretation reuses bounded observed actions and speech excerpts.
+- Sequential process edits can now select both spoken and silent visual
+  moments, reserve budget across sources, and retain import/source chronology.
+  This improves recipe/tutorial continuity without claiming every step was
+  detected. Missing source coverage produces an explicit error. Process mode
+  avoids automatic internal silence removal and B-roll substitution so silent
+  actions are not inadvertently deleted.
+- Conversational revisions use bounded persisted history per user and sequence,
+  including after reopening the project. This is not full persistent chat UI.

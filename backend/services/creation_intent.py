@@ -42,6 +42,11 @@ def apply_brief(body: CreateAIEditPlanRequest, content: str) -> CreateAIEditPlan
                 if type(data[key]) is not bool:
                     raise ValueError("Invalid " + key)
                 updates[key] = data[key]
+        strategy = data.get("story_strategy")
+        if strategy is not None:
+            if strategy not in ("auto", "speech", "process"):
+                raise ValueError("Invalid story strategy")
+            updates["story_strategy"] = strategy
         language_updates = data.get("output_languages")
         if language_updates is not None:
             if not isinstance(language_updates, dict):
@@ -76,6 +81,9 @@ async def interpret_creation(body: CreateAIEditPlanRequest, context: list[dict])
         "reference_color_grading (true ONLY if the creator explicitly asks to copy the reference color grade; "
         "false when the creator asks to preserve original appearance, otherwise null). "
         "Uploading a reference alone never authorizes a color change. "
+        "story_strategy (process for clearly sequential cooking recipes, tutorials, demonstrations, "
+        "or other procedures where source order and silent actions matter; speech for spoken highlights; "
+        "auto otherwise). Use supplied observed media evidence and the request; do not invent steps. "
         "clarification (one short question in the user's language only if an important ambiguity or unsupported "
         "explicit requirement prevents a faithful edit; otherwise null). For vague requests such as 'make it good', "
         "choose reasonable creative defaults and do not ask needless questions. Do not promise virality, "

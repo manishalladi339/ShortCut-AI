@@ -65,15 +65,21 @@ async def create_constrained_edit(
                 window_seconds=settings.EXPENSIVE_ACTION_RATE_WINDOW_SEC,
             )
             sequence = next((s for s in state.get("sequences", []) if s.get("id") == state.get("active_sequence_id")), {})
-            prior = await get_db().ai_constrained_edit_proposals.find_one(
+            history = await get_db().ai_constrained_edit_proposals.find(
                 {"project_id": project_id, "user_id": user["id"], "status": "applied",
-                 **({"sequence_id":body.sequence_id} if body.sequence_id else {})},
-                {"_id": 0, "instruction": 1, "normalized_instruction": 1}, sort=[("updated_at", -1)],
-            )
+                 "sequence_id": state["active_sequence_id"]},
+                {"_id": 0, "instruction": 1, "normalized_instruction": 1,
+                 "applied_project_state_version": 1, "interpreted_intents": 1},
+            ).sort("updated_at", -1).to_list(8)
+            # History is bounded, user- and sequence-scoped, and persists across
+            # app restarts. The current state remains the source of truth.
+            prior = history[0] if history else None
             context = {"tracks": [{"kind": t.get("kind"), "clip_count": len(t.get("clips", []))}
                                   for t in sequence.get("tracks", [])],
                        "caption_count": len(sequence.get("captions", [])),
                        "last_applied_request": prior,
+                       "recent_applied_requests": list(reversed(history)),
+                       "current_state_version": state["version"],
                        "scope_start_sec": body.scope_start_sec, "scope_end_sec": body.scope_end_sec}
             with project_ai_scope(user["id"], project_id):
                 instruction, localized_interpretation = await interpret_edit(body.instruction, body.locale, context=context)

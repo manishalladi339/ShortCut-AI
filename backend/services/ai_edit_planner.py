@@ -22,6 +22,7 @@ from services.creator_memory import (
 )
 from services.dead_air import compact_source_ranges
 from services.speech_quality import protect_speech_ranges, verified_source_cues, SpeechQualityError
+from services.process_story import select_process_candidates
 from services.embeddings import get_embedding_provider
 from services.highlight_scoring import (
     combine_scores,
@@ -254,7 +255,38 @@ async def build_plan(
             body = original_body
             candidates = build_visual_story_candidates(visual_candidates, assets, query_vector,
                 min_clip_sec=body.min_clip_sec, max_clip_sec=body.max_clip_sec)
-    if body.director_mode == "multi_asset":
+    process_mode = body.story_strategy == "process" and not body.include_speakers and not body.exclude_speakers
+    if process_mode:
+        # Include real visual actions even when another part of the source
+        # has speech. Do not demote an essential step to optional B-roll.
+        if not visual_only:
+            candidates.extend(build_visual_story_candidates(
+                visual_candidates, assets, query_vector,
+                min_clip_sec=body.min_clip_sec, max_clip_sec=body.max_clip_sec,
+            ))
+        safe_candidates = []
+        for item in candidates:
+            record = records_by_id.get(item["intelligence_id"]) or {}
+            ranges = protect_speech_ranges(record, [{"start": item["start"], "end": item["end"]}])
+            if not ranges:
+                continue
+            item = {**item, "start": ranges[0]["start"], "end": ranges[-1]["end"]}
+            if item.get("source_kind") == "visual":
+                time = (item.get("visual_context") or {}).get("time")
+                if time is not None and not item["start"] <= float(time) <= item["end"]:
+                    continue
+            safe_candidates.append(item)
+        chosen = select_process_candidates(
+            safe_candidates, assets, target_duration_sec=body.target_duration_sec,
+            max_clips=body.max_clips, min_clip_sec=body.min_clip_sec, max_clip_sec=body.max_clip_sec,
+        )
+        expected_sources = {asset["id"] for asset in asset_docs if asset.get("kind") in {"video", "image"}}
+        if expected_sources != {item["asset_id"] for item in chosen}:
+            raise HTTPException(422, detail={"error": {
+                "code": "planner.process_coverage",
+                "message": "I cannot retain evidence from every source within this duration. Try a longer video or fewer source clips.",
+            }})
+    elif body.director_mode == "multi_asset":
         chosen = select_multi_asset_candidates(
             candidates,
             target_duration_sec=body.target_duration_sec,
@@ -287,43 +319,52 @@ async def build_plan(
             },
         )
 
-    narrative = (
-        chronological_visual_narrative(chosen, assets)
-        if visual_only and narrative_is_deterministic() else await structure_narrative(
-            objective=narrative_objective,
-            project=project,
-            candidates=chosen,
-            target_audience=body.target_audience,
-            project_intelligence=project_intelligence,
+    if process_mode:
+        ordered = chosen
+        for i, candidate in enumerate(ordered):
+            candidate["narrative_role"] = "hook" if i == 0 else "payoff" if i == len(ordered)-1 else "body"
+            candidate["process_evidence_key"] = f"{candidate['asset_id']}:{candidate.get('source_kind','transcript')}:{candidate['unit_index']}"
+        narrative = {"provider": "grounded_process", "model": None,
+                     "narrative_summary": "Chronological source coverage of observed procedural moments. Review for any missing steps.",
+                     "audience_profile": {}, "caption_suggestion": "", "cta_suggestion": ""}
+    else:
+        narrative = (
+            chronological_visual_narrative(chosen, assets)
+            if visual_only and narrative_is_deterministic() else await structure_narrative(
+                objective=narrative_objective,
+                project=project,
+                candidates=chosen,
+                target_audience=body.target_audience,
+                project_intelligence=project_intelligence,
+            )
         )
-    )
-    chosen_by_key = {_candidate_key(item): item for item in chosen}
-    ordered: list[dict] = []
+        chosen_by_key = {_candidate_key(item): item for item in chosen}
+        ordered: list[dict] = []
 
-    for key in narrative.get("ordered_keys") or []:
-        candidate = chosen_by_key.get(key)
-        if candidate:
-            candidate["narrative_role"] = (
-                narrative.get("roles") or {}
-            ).get(key, "body")
-            ordered.append(candidate)
+        for key in narrative.get("ordered_keys") or []:
+            candidate = chosen_by_key.get(key)
+            if candidate:
+                candidate["narrative_role"] = (
+                    narrative.get("roles") or {}
+                ).get(key, "body")
+                ordered.append(candidate)
 
-    seen = {_candidate_key(item) for item in ordered}
-    for candidate in sorted(
-        chosen,
-        key=lambda item: (item["asset_id"], item["start"]),
-    ):
-        if _candidate_key(candidate) not in seen:
-            candidate["narrative_role"] = (
-                narrative.get("roles") or {}
-            ).get(_candidate_key(candidate), "body")
-            ordered.append(candidate)
+        seen = {_candidate_key(item) for item in ordered}
+        for candidate in sorted(
+            chosen,
+            key=lambda item: (item["asset_id"], item["start"]),
+        ):
+            if _candidate_key(candidate) not in seen:
+                candidate["narrative_role"] = (
+                    narrative.get("roles") or {}
+                ).get(_candidate_key(candidate), "body")
+                ordered.append(candidate)
 
-    if not visual_only:
-        ordered = rebalance_speaker_runs(
-            ordered,
-            max_same_speaker_run=body.max_same_speaker_run,
-        )
+        if not visual_only:
+            ordered = rebalance_speaker_runs(
+                ordered,
+                max_same_speaker_run=body.max_same_speaker_run,
+            )
 
     director_brief = (
         build_director_brief(
@@ -335,7 +376,7 @@ async def build_plan(
             min_source_assets=body.min_source_assets,
             max_source_share=body.max_source_share,
         )
-        if body.director_mode == "multi_asset" and not visual_only
+        if body.director_mode == "multi_asset" and not visual_only and not process_mode
         else {}
     )
 
@@ -435,6 +476,7 @@ async def build_plan(
 
     for candidate_index, candidate in enumerate(ordered):
         role = candidate.get("narrative_role") or "body"
+        candidate_visual = candidate.get("source_kind") == "visual"
         semantic_vector = candidate.pop("semantic_vector")
         record = records_by_id.get(candidate["intelligence_id"]) or {}
         silences = record.get("silences") or []
@@ -459,7 +501,7 @@ async def build_plan(
                 f"({reframe['strategy']}, confidence {reframe['confidence']:.2f})"
             )
 
-        if body.remove_dead_air and not visual_only:
+        if body.remove_dead_air and not visual_only and not candidate_visual and not process_mode:
             source_segments, dead_air_removed = compact_source_ranges(
                 start=float(candidate["start"]),
                 end=float(candidate["end"]),
@@ -475,7 +517,7 @@ async def build_plan(
             ]
             dead_air_removed = 0.0
 
-        if not visual_only:
+        if not visual_only or process_mode:
             source_segments = protect_speech_ranges(record, source_segments)
             if not source_segments:
                 raise HTTPException(422, detail={"error": {
@@ -531,8 +573,8 @@ async def build_plan(
                                 "intelligence_id"
                             ],
                             "source_unit_index": candidate["unit_index"],
-                            "source_kind": "visual" if visual_only else "transcript",
-                            **({"source_observation_index": candidate["unit_index"]} if visual_only else {}),
+                            "source_kind": "visual" if candidate_visual else "transcript",
+                            **({"source_observation_index": candidate["unit_index"]} if candidate_visual else {}),
                             "source_part_index": part_index,
                             "source_part_count": part_count,
                             "dead_air_removed_sec": dead_air_removed,
@@ -625,7 +667,7 @@ async def build_plan(
                     ),
                 }
 
-        broll = [] if visual_only else recommend_broll_for_highlight(
+        broll = [] if visual_only or candidate_visual or process_mode else recommend_broll_for_highlight(
             highlight=candidate,
             visual_candidates=visual_candidates,
             highlight_vector=semantic_vector,
@@ -781,7 +823,7 @@ async def build_plan(
                     }
                 )
 
-        if body.include_captions and not visual_only:
+        if body.include_captions and (not visual_only or process_mode):
             try:
                 measured_cues = verified_source_cues(
                     record=record, source_ranges=source_segments,
