@@ -127,8 +127,12 @@ async def build_preserved_plan(*,project,user_id,state,body):
         music["source_start"],report=await align_music(music_asset,operations,start_tick=music["source_start"],
             duration_ticks=music["duration"],ticks_per_second=tps)
         music["metadata"]["music_alignment"]=report
+    seq=next(s for s in state["sequences"] if s["id"]==state["active_sequence_id"])
+    tps=seq["timebase"]["numerator"]/seq["timebase"]["denominator"]
+    expected=[(a["id"],max(1,round((4. if a["kind"]=="image" else float(a["duration_sec"]))*tps)))
+              for a in sorted(assets,key=lambda a:(str(a.get("created_at") or ""),a["id"]))]
     now=utc_now()
-    return {"id":str(uuid.uuid4()),"project_id":project["id"],"user_id":user_id,
+    return {"_expected_full_sources":expected,"id":str(uuid.uuid4()),"project_id":project["id"],"user_id":user_id,
         "project_state_version":state["version"],"status":"proposed",
         "objective":body.objective or "Preserve complete source footage",
         "target_duration_sec":adjusted.target_duration_sec,"candidates":candidates,"operations":operations,
