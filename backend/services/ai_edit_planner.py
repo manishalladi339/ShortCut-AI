@@ -43,6 +43,7 @@ from services.project_intelligence import (
 )
 from services.reframing import build_reframe_suggestion
 from services.dense_tracking import refine_subject_reframe
+from services.music_alignment import align_music
 from services.rhythm_editing import map_rhythm_to_timeline, snap_forward_to_rhythm
 from services.semantic_search import cosine_similarity
 from services.silence_editing import snap_outward_to_silence
@@ -452,7 +453,7 @@ async def build_plan(
                 "user_id": user_id,
                 "processing_status": "ready",
             },
-            {"_id": 0, "id": 1, "kind": 1, "duration_sec": 1},
+            {"_id": 0, "id": 1, "kind": 1, "duration_sec": 1, "storage_key": 1},
         )
         if not music_asset:
             raise HTTPException(
@@ -927,6 +928,10 @@ async def build_plan(
                 },
             )
 
+        music_alignment = None
+        if body.music_beat_sync:
+            music_source_start,music_alignment=await align_music(music_asset,operations,start_tick=music_source_start,
+                duration_ticks=output_duration,ticks_per_second=ticks_per_second)
         music_fade_ticks, music_fade_meta = bounded_fade_ticks(
             clip_duration_ticks=output_duration,
             ticks_per_second=ticks_per_second,
@@ -956,7 +961,8 @@ async def build_plan(
                         "music_bed": True,
                         "user_selected_music": True,
                         "music_volume": body.music_volume,
-                        "music_source_start_sec": body.music_source_start_sec,
+                        "music_source_start_sec": music_source_start/ticks_per_second,
+                        **({"music_alignment":music_alignment} if music_alignment else {}),
                         "transition_strategy": music_fade_meta.get("strategy"),
                         "transition_fade_ticks": music_fade_ticks,
                         "transition_fade_sec": music_fade_meta.get(
@@ -967,6 +973,7 @@ async def build_plan(
                 "reason": (
                     "User-selected music bed placed under the complete "
                     "planned output with deterministic volume and fades"
+                    + (f"; music onset alignment: {music_alignment['matched_cuts']}/{music_alignment['total_cuts']} cuts within 75ms" if music_alignment else "")
                 ),
             }
         )
