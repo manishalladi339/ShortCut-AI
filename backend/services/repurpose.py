@@ -428,7 +428,7 @@ async def generate_repurpose_sequences(project,state,body,user_id):
         raise fail(f"Request 2–{MAX_REPURPOSE_REELS} reels, each approximately 15–60 seconds.")
     if body.preserve_all_source:
         raise fail("Preserving every original frame requires a single chronological edit, not separate highlights.")
-     prefs=body.output_languages
+    prefs=body.output_languages
     if prefs.voiceover_language or prefs.overlay_request or prefs.original_audio!="preserve" or prefs.caption_source=="narration" or prefs.caption_granularity=="word" or body.music_asset_id:
         raise fail("Batch repurposing currently preserves original speech with optional translated phrase captions. Narration, generated overlays and added music are not yet supported in batch mode.")
     db=get_db()
