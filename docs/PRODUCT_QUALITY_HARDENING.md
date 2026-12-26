@@ -305,3 +305,7 @@ only through explicit user decisions, and never fabricate missing speech.
 ## Twenty-ninth implementation batch
 - Explicit exact duration/cut-count requirements now survive interpretation and have independent compliance gates. The planner can try selecting the specified number of primary clips; it refuses infeasible exact requirements rather than padding or splitting speech to manufacture compliance.
 - Single-interval subtitle language revisions operate on fully contained spoken cues only, preserving timing and independent overlays. Crossing cues remain unchanged; no partial text translation without timing evidence.
+
+## Thirtieth implementation batch
+- Scoped slow-motion revisions support 0.50–0.95x. Existing synchronized source ranges remain bounded; overlapping AI B-roll and music are time-stretched with explicit proposal disclosure. Unsupported user/narration overlap and partial motion paths refuse. No generated intermediate frames or guaranteed natural slow-motion appearance.
+- Scoped music volume now splits only an existing music bed into contiguous source ranges, adjusting the requested interval while retaining original timing and other volume. A split across an existing fade is rejected. Partial removal is a non-destructive mute.

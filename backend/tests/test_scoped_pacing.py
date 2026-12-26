@@ -281,3 +281,27 @@ def test_unsupported_speed_factors_do_not_silently_use_default():
         with pytest.raises(ValueError):
             pacing_operations(instruction="Make this section faster at "+factor,
                               sequence=_sequence(),scope_start=0,scope_end=10000)
+
+
+def test_half_speed_preserves_source_ranges_and_ripples_synchronized_tracks():
+    seq=_sequence()
+    _,ops=pacing_operations(instruction="Make the first 5 seconds slower at 0.5x",
+                           sequence=seq,scope_start=0,scope_end=5000)
+    apply_retime_scope(seq,ops[0]["payload"])
+    clips=seq["tracks"][0]["clips"]
+    assert [(c["timeline_start"],c["duration"],c["source_duration"],c["playback_rate"]) for c in clips]==[
+        (0,10000,5000,.5),(10000,5000,5000,1.),(15000,5000,5000,1.)]
+    assert seq["captions"][0]["start"]==2000 and seq["captions"][0]["duration"]==6000
+    assert seq["captions"][1]["start"]==16000
+    assert sum(c["source_duration"] for c in seq["tracks"][2]["clips"])==15000
+    assert sum(c["duration"] for c in seq["tracks"][2]["clips"])==20000
+
+
+def test_partial_scope_does_not_restart_motion_path():
+    import pytest
+    seq=_sequence()
+    seq["tracks"][0]["clips"][0]["transform"]={"keyframes":[{"at":0},{"at":1}]}
+    _,ops=pacing_operations(instruction="Make the section slower at 0.5x",
+                           sequence=seq,scope_start=1000,scope_end=3000)
+    with pytest.raises(ValueError,match="motion keyframes"):
+        apply_retime_scope(seq,ops[0]["payload"])

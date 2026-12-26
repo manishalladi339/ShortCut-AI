@@ -23,7 +23,7 @@ Code trace: `frontend/app/create.tsx`, `frontend/src/components/VoiceInstruction
 | 009 | Make captions smaller between 30 and 40 seconds. | 20s draft | Reject out-of-range request. | Range validation rejects. | R |
 | 010 | Make captions smaller in 1–4 seconds and 12–15 seconds. | 20s draft | Apply to only two intervals, or clarify. | Multiple ranges rejected; ask for one at a time. Multi-range editing absent. | G |
 | 011 | Make this section faster at 3x. | Defined time scope | Do not use a different speed silently. | Explicit factor outside 1.05–1.50 rejects. | R |
-| 012 | Make the video 0.5x slower. | Draft | Slow down video and sync captions/audio. | Scoped pacing supports speed-up only; unsupported response expected. | G |
+| 012 | Make the video 0.5x slower. | Draft | Slow down video and sync captions/audio. | Normalized slow pacing supports 0.50–0.95x and synchronizes source bounds, captions and supported tracks; rejects locked/unsafe overlap. | C |
 | 013 | Don't remove captions. | Draft with captions | Leave unchanged. | Negated keyword guard rejects; adapter should not normalize to remove. | R |
 | 014 | Remove subtitles, keep the title and AI voice label. | Draft with all three text types | Only speech captions removed. | Planner excludes generated_overlay and voiceover_disclosure; disclosure guard at apply. | C |
 | 015 | Make it like the last change, but only on reel 2. | Reel 2 has no prior sequence-specific history | Ask which operation or provide exact history. | History is reel-scoped; cannot reliably infer another reel's last action. | R |
@@ -144,7 +144,7 @@ Code trace: `backend/services/constrained_editing.py`, `scoped_pacing.py`, `sema
 | 095 | Lower the music. | Added music bed volume .12 | Lower music, not original voice. | set_clip_properties volume .06, only music_bed clips. | C |
 | 096 | Raise the music. | Music bed .12 | Increase music without changing voice. | Volume .15 (1.25×). | C |
 | 097 | Mute the music. | Music bed | Mute separate music only. | Volume 0; source video volume untouched. | C |
-| 098 | Lower music only in the intro. | Music spans full timeline | Modify only intro volume. | Full-length music bed crosses scope; refuses rather than leak. Keyframed/local volume missing. | G |
+| 098 | Lower music only in the intro. | Music spans full timeline | Modify only intro volume. | Scoped music volume splits the source without extending it, halves intro volume only and retains the later volume; boundaries crossing fades reject. | C |
 | 099 | Make the captions pop in the first five seconds. | Measured captions fully contained in first 5s | Animate only scoped captions. | Animation pop, no timing/text mutation. | C |
 | 100 | Make captions static. | Existing animation | Disable caption animation. | animation=none. | C |
 | 101 | Make captions bold and larger. | Speech captions | Social preset and 1.15 size. | Normalized supported style tokens; compound exact parsing dependent on adapter. | M |
@@ -187,7 +187,7 @@ Code trace: `backend/services/preview_policy.py`, `backend/routers/render.py`, `
 
 ## Results summary
 
-130 scenarios: 30 code-supported, 39 model/device-dependent, 39 safe boundary/clarification, 22 gaps. These are classifications, not empirical pass counts. The release gate is **not met**. In particular do not label all prompts as passed: no actual model predictions were collected. 
+130 scenarios: 32 code-supported, 39 model/device-dependent, 39 safe boundary/clarification, 20 gaps. These are classifications, not empirical pass counts. The release gate is **not met**. In particular do not label all prompts as passed: no actual model predictions were collected. 
 
 ### Remaining blockers to the stated vision
 
@@ -210,3 +210,5 @@ Audit follow-up: independent reel render identity added after the listed baselin
 Audit follow-up: original-speech individual word display and explicit literal title support implemented. Two scenario classifications changed from G to M because the live interpreter/ASR remains unmeasured. Neither is counted as an empirical pass.
 
 Audit follow-up: exact duration/cut-count contracts and scoped phrase translation implemented. Three rows move to M pending model and regression verification. Exact constraints may reject infeasible footage; no guarantee of a matching edit for every input.
+
+Audit follow-up: bounded slow pacing and single-interval music volume implemented; two rows move to C conditionally, pending regression and rendered-output verification.

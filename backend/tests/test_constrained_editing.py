@@ -214,18 +214,15 @@ def test_scoped_edit_never_mutates_an_item_that_crosses_the_scope_boundary():
 
 
 def test_local_music_request_does_not_change_a_full_length_music_bed():
-    try:
-        build_constrained_proposal(
-            project_id="project-1",
-            user_id="user-1",
-            state=_state(),
-            instruction="Lower the music in the intro",
-        )
-    except ValueError as exc:
-        assert "no matching timeline items" in str(exc)
-    else:
-        raise AssertionError("localized music change must not leak outside scope")
-
+    state=_state()
+    proposal=build_constrained_proposal(project_id="project-1",user_id="user-1",state=state,
+                                        instruction="Lower the music in the intro")
+    assert proposal["operations"][0]["operation"]=="scope_music_volume"
+    changed=apply_constrained_operations(state=state,operations=proposal["operations"])
+    music=next(t for t in changed["sequences"][0]["tracks"] if t["id"]=="audio")["clips"]
+    assert [(x["timeline_start"],x["duration"],x["source_start"],x["source_duration"],x["volume"]) for x in music]==[
+        (0,10000,0,10000,.06),(10000,10000,10000,10000,.12)]
+    assert state["sequences"][0]["tracks"][2]["clips"][0]["volume"]==.12
 
 
 def _speaker_state():

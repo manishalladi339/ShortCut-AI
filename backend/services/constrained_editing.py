@@ -1048,18 +1048,35 @@ def _music_operations(
             metadata = clip.get("metadata") or {}
             if not metadata.get("music_bed"):
                 continue
-            if not _contained(
-                int(clip.get("timeline_start") or 0),
-                int(clip.get("duration") or 0),
-                scope_start,
-                scope_end,
-            ):
+            start=int(clip.get("timeline_start") or 0)
+            end=start+int(clip.get("duration") or 0)
+            if start>=scope_end or end<=scope_start:
                 continue
+            contained=_contained(start,end-start,scope_start,scope_end)
             payload = {
                 "sequence_id": sequence["id"],
                 "track_id": track["id"],
                 "clip_id": clip["id"],
             }
+            if not contained:
+                if mode=="remove_music":
+                    # A partial removal is intentionally a mute rather than
+                    # destructive deletion: retain the source and timing.
+                    volume=0.
+                elif mode=="mute_music":
+                    volume=0.
+                elif mode=="lower_music":
+                    volume=max(0.,round(float(clip.get("volume",1.))*.5,4))
+                else:
+                    volume=min(4.,round(float(clip.get("volume",1.))*1.25,4))
+                lo,hi=max(start,scope_start),min(end,scope_end)
+                # Never restart a fade midway or duplicate its transition.
+                if start<lo<start+int((clip.get("transition_in") or {}).get("duration") or 0) or end-int((clip.get("transition_out") or {}).get("duration") or 0)<hi<end:
+                    raise ValueError("The requested music scope crosses an existing fade. Choose a boundary outside the fade.")
+                operations.append(_operation(operation="scope_music_volume",component="music",
+                    payload={**payload,"scope_start":lo,"scope_end":hi,"volume":volume},
+                    reason="Adjust only the requested interval of the music bed, preserving all other source ranges."))
+                continue
             if mode == "remove_music":
                 operations.append(
                     _operation(
@@ -1493,7 +1510,7 @@ def apply_constrained_operations(
                 cue["style"] = {**(cue.get("style") or {}), **style}
             continue
 
-        if op not in {"remove_clip", "set_clip_properties"}:
+        if op not in {"remove_clip", "set_clip_properties", "scope_music_volume"}:
             raise ValueError("Proposal contains unsupported mutation")
 
         track = next(
@@ -1529,7 +1546,39 @@ def apply_constrained_operations(
         if component == "music" and not metadata.get("music_bed"):
             raise ValueError("Proposal cannot mutate non-music audio")
 
-        if op == "remove_clip":
+        if op == "scope_music_volume":
+            if component!="music" or set(payload)!={"sequence_id","track_id","clip_id","scope_start","scope_end","volume"}:
+                raise ValueError("Invalid scoped music operation")
+            start=int(clip["timeline_start"])
+            end=start+int(clip["duration"])
+            lo,hi=int(payload["scope_start"]),int(payload["scope_end"])
+            volume=float(payload["volume"])
+            if not start<=lo<hi<=end or not math.isfinite(volume) or not 0<=volume<=4:
+                raise ValueError("Invalid scoped music bounds or volume")
+            source_start=int(clip["source_start"])
+            source_duration=int(clip["source_duration"])
+            fade_in=int((clip.get("transition_in") or {}).get("duration") or 0)
+            fade_out=int((clip.get("transition_out") or {}).get("duration") or 0)
+            boundaries=sorted({start,lo,hi,end})
+            if any(start<b<start+fade_in or end-fade_out<b<end for b in boundaries[1:-1]):
+                raise ValueError("A music split would cross an existing fade")
+            pieces=[]
+            for index,(a,b) in enumerate(zip(boundaries,boundaries[1:])):
+                sa=source_start+round(source_duration*(a-start)/(end-start))
+                sb=source_start+round(source_duration*(b-start)/(end-start))
+                if sb<=sa:
+                    raise ValueError("Music scope is too short to split safely")
+                piece=deepcopy(clip)
+                piece.update(id=f"{clip_id}-scope-{uuid.uuid4().hex}",timeline_start=a,duration=b-a,
+                             source_start=sa,source_duration=sb-sa,playback_rate=(sb-sa)/(b-a),
+                             transition_in=clip.get("transition_in") if index==0 else None,
+                             transition_out=clip.get("transition_out") if b==end else None)
+                if lo<=a and b<=hi:
+                    piece["volume"]=volume
+                pieces.append(piece)
+            track["clips"]=[piece for item in track.get("clips") or []
+                             for piece in (pieces if item["id"]==clip_id else [item])]
+        elif op == "remove_clip":
             track["clips"] = [
                 item for item in track.get("clips") or [] if item.get("id") != clip_id
             ]
