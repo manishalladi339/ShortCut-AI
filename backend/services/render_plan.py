@@ -5,6 +5,7 @@ from fastapi import HTTPException
 
 from db.mongo import get_db
 from models.render_plan import RenderCaption, RenderClip, RenderPlan
+from services.video_color import source_color_error
 
 
 async def compile_render_plan(
@@ -74,6 +75,10 @@ async def compile_render_plan(
                         }
                     },
                 )
+            if track["kind"] in {"video","overlay"}:
+                color_error=source_color_error(asset.get("kind"),asset.get("media_metadata"))
+                if color_error:
+                    raise HTTPException(422,detail={"error":{"code":"media.unsupported_color","message":color_error}})
             metadata = {
                 **clip.get("metadata", {}),
                 "_asset_kind": asset.get("kind"),
