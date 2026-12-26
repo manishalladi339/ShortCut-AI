@@ -71,3 +71,28 @@ def test_separated_signal_rejects_silent_clipped_and_excessively_amplified_stems
     for bad in (0,1,32767,12000):
         with pytest.raises(isolation.VoiceIsolationError):
             isolation.validate_stem_signal(original,np.full(44100,bad,dtype="<i2").tobytes())
+
+
+def test_voice_model_requires_exact_operator_verified_manifest(monkeypatch,tmp_path):
+    import hashlib
+    monkeypatch.setattr(isolation.settings,"VOICE_ISOLATION_ENABLED",True)
+    monkeypatch.setattr(isolation.settings,"VOICE_ISOLATION_MODEL_REPO",str(tmp_path))
+    monkeypatch.setattr(isolation.shutil,"which",lambda name:"/trusted/demucs")
+    weights=tmp_path/isolation.MODEL_FILENAME
+    weights.write_bytes(b"test-checkpoint-not-a-real-model")
+    config=tmp_path/"htdemucs.yaml"
+    config.write_text("models: ['955717e8']\n")
+    digest=hashlib.sha256(weights.read_bytes()).hexdigest()
+    monkeypatch.setattr(isolation.settings,"VOICE_ISOLATION_MODEL_SHA256","")
+    assert not isolation.available()
+    monkeypatch.setattr(isolation.settings,"VOICE_ISOLATION_MODEL_SHA256",digest)
+    assert isolation.available()
+    config.write_text("models: ['unknown']\n")
+    assert not isolation.available()
+    config.write_text("models: ['955717e8']\n")
+    extra=tmp_path/"unknown.th"
+    extra.write_bytes(b"other")
+    assert not isolation.available()
+    extra.unlink()
+    weights.write_bytes(b"tampered-checkpoint")
+    assert not isolation.available()
