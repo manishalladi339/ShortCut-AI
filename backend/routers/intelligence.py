@@ -5,6 +5,7 @@ import uuid
 from datetime import timedelta
 from pymongo.errors import DuplicateKeyError
 from services.analysis_cache import analysis_signature
+from services.ai_consent import require_ai_consent
 from services.video_color import source_color_error
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -96,6 +97,7 @@ async def analyze_asset(
             if existing["status"] == "completed" or await db.jobs.find_one({"id": existing["job_id"]}, {"_id": 1}):
                 return AnalyzeAssetOut(job_id=existing["job_id"], intelligence_id=existing["id"], status=existing["status"])
             await db.media_intelligence.update_one({"id": existing["id"]}, {"$set": {"status": "failed", "updated_at": now}})
+        await require_ai_consent(user["id"])
         await enforce_daily_intelligence_limit(user=user)
         intelligence_id = str(uuid.uuid4())
         job_id = str(uuid.uuid4())
