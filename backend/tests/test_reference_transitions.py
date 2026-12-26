@@ -46,3 +46,20 @@ def test_unknown_evidence_and_explicit_existing_transition_are_not_overwritten()
     body=CreateAIEditPlanRequest(reference_asset_id="owned",reference_transitions=True,target_duration_sec=5)
     result=inspect_requirements(operations=ops,body=body,ticks_per_second=1000)
     assert any(i["code"]=="intent.reference_transitions" and i["severity"]=="warning" for i in result["issues"])
+
+
+def test_decoded_boundary_fade_measurement_from_video(tmp_path):
+    import subprocess
+    from services.reference_transitions import decode_boundary
+    source=tmp_path/"fade.mp4"
+    # A stationary textured source makes fade evidence distinguishable from cuts.
+    subprocess.run(["ffmpeg","-v","error","-y","-f","lavfi","-i",
+                    "testsrc2=s=160x90:r=24:d=1","-vf",
+                    "tpad=stop_mode=clone:stop_duration=5,fade=t=in:st=0:d=0.8,fade=t=out:st=5:d=0.9",
+                    "-t","6","-c:v","libx264","-pix_fmt","yuv420p",str(source)],
+                    check=True,capture_output=True)
+    # testsrc2 changes during its initial second; the opening is not a
+    # reliable stationary-fade fixture, but the closing is.
+    frames=decode_boundary(source,4,2)
+    measured=measure_fade(frames[::-1])
+    assert measured is not None and .6<=measured<=1.1
