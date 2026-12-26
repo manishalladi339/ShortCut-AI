@@ -106,11 +106,18 @@ def apply_boundary_fades(operations,profile,ticks_per_second):
                  key=lambda c:c["timeline_start"])
     if not clips:
         return
+    overlays=[op["payload"] for op in operations if op["operation"]=="add_broll_overlay"]
     for clip,side,key in ((clips[0],"in","opening_fade_sec"),(clips[-1],"out","closing_fade_sec")):
         if profile.get(key) is None or clip.get("transition_"+side):
             continue
         ticks,_=bounded_fade_ticks(clip_duration_ticks=clip["duration"],ticks_per_second=ticks_per_second,
                                   requested_fade_sec=min(1.5,float(profile[key])),clip_fraction_cap=.15)
+        start=clip["timeline_start"] if side=="in" else clip["timeline_start"]+clip["duration"]-ticks
+        end=start+ticks
+        if any(o["timeline_start"]<end and o["timeline_start"]+o["duration"]>start for o in overlays):
+            # Overlay footage could hide a primary boundary fade completely.
+            # Keep the original B-roll rather than silently fading or moving it.
+            continue
         if ticks:
             clip["transition_"+side]={"kind":"fade","duration":ticks}
             clip.setdefault("metadata",{})["reference_visual_only_fade_"+side]=True
