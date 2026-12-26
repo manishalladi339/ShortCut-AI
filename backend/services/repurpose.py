@@ -31,7 +31,7 @@ from services.music_alignment import align_music, scan_onsets
 import asyncio
 from services.dead_air import compact_source_ranges
 from services.speech_quality import protect_speech_ranges, verified_source_cues, SpeechQualityError
-from services.output_languages import LANGUAGES, localized_copy, translated_caption, prepare_output_languages
+from services.output_languages import LANGUAGES, localized_copy, translated_caption, prepare_output_languages, source_language_code
 from services.music_ducking import apply_music_ducking_policy
 from services.transition_planning import bounded_fade_ticks
 from services.instruction_compliance import inspect_requirements
@@ -359,6 +359,16 @@ def eligible_reel_windows(windows, record, body):
                 part["start"]<=e["time"]<=part["end"] for part in parts)]
             if len(kept)<2:
                 continue
+        prefs=body.output_languages
+        narration=prefs.caption_source=="narration" or (prefs.caption_source=="auto" and bool(prefs.voiceover_language))
+        if body.include_captions and prefs.caption_granularity=="word" and not narration:
+            try:
+                cues=verified_source_cues(record={**record,"segments":record.get("segments") or row.get("segments",[])},
+                    source_ranges=parts,timeline_start=0,ticks_per_second=1000,granularity="word")
+            except SpeechQualityError:
+                continue
+            if not cues or any(c["timing_quality"]!="provider_word_timestamps" for c in cues):
+                continue
         result.append(row)
     return result
 
@@ -395,13 +405,19 @@ def create_sequence(row, asset, record, index, requested_count, body):
     if body.include_captions and not narration_captions:
         try:
             measured = verified_source_cues(record=analysis,source_ranges=parts,
-                timeline_start=0,ticks_per_second=1000)
+                timeline_start=0,ticks_per_second=1000,granularity=prefs.caption_granularity)
         except SpeechQualityError as exc:
             raise fail(str(exc)) from exc
+        if prefs.caption_granularity=="word" and (not measured or any(c["timing_quality"]!="provider_word_timestamps" for c in measured)):
+            raise fail("Word-by-word subtitles need actual measured source words in every reel.")
+        if prefs.caption_granularity=="word" and prefs.caption_language not in {"original",source_language_code(analysis.get("language"))}:
+            raise fail("Translated subtitles use phrases, not invented word timings.")
         for cue in measured:
             cues.append(CaptionCue(id=str(uuid.uuid4()),start=cue["start"],duration=cue["duration"],
                 text=cue["text"],style={"source":"transcript","original_text":cue["text"],
                 "timing_quality":cue["timing_quality"],"preset":"social",
+                "original_language":source_language_code(analysis.get("language")),
+                "caption_granularity":prefs.caption_granularity,
                 **({"measured_word_spans":cue["measured_word_spans"]} if cue.get("measured_word_spans") else {})}))
     tracks=[Track(id=str(uuid.uuid4()),kind="video",name="Video 1",clips=clips),
             Track(id=str(uuid.uuid4()),kind="overlay",name="Overlays"),
@@ -422,6 +438,9 @@ async def translate_sequences(sequences,body,user_id,project_id):
     if any(not s["captions"] for s in sequences):
         raise fail("A selected reel has no spoken captions to translate. Use original captions or request speech-led reels.")
     cues=[c for s in sequences for c in s["captions"]]
+    if any(c.get("style",{}).get("caption_granularity")=="word" and c.get("style",{}).get("original_language")!=language for c in cues):
+        raise fail("Translated subtitles use phrases, not invented word timings.")
+    cues=[c for c in cues if c.get("style",{}).get("original_language")!=language]
     for index in range(0,len(cues),24):
         batch=cues[index:index+24]
         result=await localized_copy(user_id=user_id,project_id=project_id,payload={
@@ -518,8 +537,9 @@ async def generate_repurpose_sequences(project,state,body,user_id):
         if not available():
             raise fail("Voice isolation requires a locally provisioned model/runtime.",503)
     prefs=body.output_languages
-    if prefs.caption_granularity=="word":
-        raise fail("Batch repurposing currently supports phrase subtitles only.")
+    narration_captions=prefs.caption_source=="narration" or (prefs.caption_source=="auto" and bool(prefs.voiceover_language))
+    if body.include_captions and prefs.caption_granularity=="word" and narration_captions and prefs.caption_language not in {"original",prefs.voiceover_language}:
+        raise fail("Translated narration subtitles use phrases, not invented word timings.")
     if prefs.caption_source=="narration" and not prefs.voiceover_language:
         raise fail("Narration subtitles require a requested voiceover.")
     if prefs.voiceover_language:
@@ -551,6 +571,11 @@ async def generate_repurpose_sequences(project,state,body,user_id):
         "analysis_signature":analysis_signature(asset)},{"_id":0},sort=[("created_at",-1)])
     if not record:
         raise fail("Analyze the source video before requesting reels.",409)
+    if body.include_captions and prefs.caption_granularity=="word" and not narration_captions:
+        if not record.get("words"):
+            raise fail("Analyze source speech with measured word timestamps before creating word-by-word reels.")
+        if prefs.caption_language not in {"original",source_language_code(record.get("language"))}:
+            raise fail("Translated subtitles use phrases, not invented word timings.")
     segments=normalize_segments(record.get("segments") or [],duration)
     visual_mode=body.story_strategy=="process" or not segments
     if body.story_strategy=="speech" and not segments:
@@ -570,6 +595,8 @@ async def generate_repurpose_sequences(project,state,body,user_id):
         raw=(visual_candidate_windows(record,body.target_duration_sec,duration,limit=60) if visual_mode
              else candidate_windows(segments,body.target_duration_sec,duration,limit=60))
         windows=eligible_reel_windows(raw,record,body)
+        if not windows and body.include_captions and prefs.caption_granularity=="word" and not narration_captions:
+            raise fail("No eligible reel has complete, non-overlapping measured word timings. Try phrase subtitles or another source.")
         if not windows:
             raise fail("No sufficiently grounded visual passages fit the requested reel length." if visual_mode else
                        "No complete speech windows fit the requested reel length after safe silence removal.")
