@@ -4,7 +4,7 @@ import { assetsApi, uploadBinary, type Asset, type PresignResp } from "./assets"
 import type { ExportArtifact } from "./exports";
 import { sendUploadPart } from "./client";
 
-type LocalFile = { uri: string; name: string; mime: string; kind: "video" | "image" };
+type LocalFile = { uri: string; name: string; mime: string; kind: "video" | "image" | "audio" };
 type PreparedFile = { size: number; resumeMD5?: string; put: (ticket: PresignResp, progress?: (fraction: number) => void) => Promise<void> };
 export async function prepareMedia(file: LocalFile): Promise<PreparedFile> {
   if (Platform.OS === "web") {
