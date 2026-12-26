@@ -33,6 +33,7 @@ from services.voice_isolation import isolate_clip, validate_budget, VoiceIsolati
 from services.caption_rendering import build_ass_document
 from services.storage import materialize
 from services.media_probe import probe
+from services.color_fidelity import inspect_color_samples
 from services.video_color import (hdr_to_sdr_filter, sdr_to_bt709_filter, dolby_base_compatible, color_policy,
                                   SDR_FRAME_TAGS, SDR_ENCODER_TAGS,
                                   HLG_FRAME_TAGS, HLG_ENCODER_TAGS, PQ_FRAME_TAGS, PQ_ENCODER_TAGS,
@@ -750,6 +751,10 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
             encode_started = perf_counter()
             _run(command)
             encode_seconds = perf_counter() - encode_started
+            sample_started=perf_counter()
+            render_color_policy["sample_fidelity"]=inspect_color_samples(plan,source_paths,source_colors,composed,
+                render_color_policy["output_transfer"],preview=preview)
+            sample_seconds=perf_counter()-sample_started
 
         master_started = perf_counter()
         pre_master = composed
@@ -787,6 +792,7 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                         "input_count": len(plan.clips),
                         "source_prepare_seconds": round(source_seconds,3),
                         "encode_seconds": round(encode_seconds,3),
+                        "color_sample_seconds": round(sample_seconds,3),
                         "audio_finish_seconds": round(perf_counter()-master_started,3),
                         "total_seconds": round(perf_counter()-started,3)},
     }
