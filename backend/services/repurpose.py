@@ -28,7 +28,9 @@ from services.highlight_scoring import heuristic_highlight_score
 from services.reframing import build_reframe_suggestion
 from services.dead_air import compact_source_ranges
 from services.speech_quality import protect_speech_ranges, verified_source_cues, SpeechQualityError
-from services.output_languages import LANGUAGES, localized_copy, translated_caption
+from services.output_languages import LANGUAGES, localized_copy, translated_caption, prepare_output_languages
+from services.music_ducking import apply_music_ducking_policy
+from services.transition_planning import bounded_fade_ticks
 from services.instruction_compliance import inspect_requirements
 from services.reference_style import load_reference_style, apply_reference_style
 
@@ -384,7 +386,10 @@ def create_sequence(row, asset, record, index, requested_count, body):
                       **({"audio_cleanup":body.audio_cleanup} if body.audio_cleanup!="off" else {})}))
         cursor += duration
     cues=[]
-    if body.include_captions:
+    prefs = body.output_languages
+    narration_captions = prefs.caption_source == "narration" or (
+        prefs.caption_source == "auto" and bool(prefs.voiceover_language))
+    if body.include_captions and not narration_captions:
         try:
             measured = verified_source_cues(record=analysis,source_ranges=parts,
                 timeline_start=0,ticks_per_second=1000)
@@ -423,16 +428,105 @@ async def translate_sequences(sequences,body,user_id,project_id):
             cue.update(translated_caption(cue,text,language))
 
 
+def reel_operations(seq):
+    """Build the same operation contract as the standard planner for QA."""
+    ops = []
+    for track in seq["tracks"]:
+        for clip in track["clips"]:
+            meta = clip.get("metadata") or {}
+            if track["kind"] == "video":
+                kind = "add_clip"
+            elif track["kind"] == "audio" and meta.get("voiceover"):
+                kind = "add_voiceover"
+            elif track["kind"] == "audio" and meta.get("music_bed"):
+                kind = "add_music_bed"
+            else:
+                continue
+            ops.append({"operation": kind, "payload": {**clip,
+                        "sequence_id": seq["id"], "track_id": track["id"]},
+                        "reason": "Grounded reel timeline"})
+    ops.extend({"operation": "add_caption", "payload": {**cue, "sequence_id": seq["id"]},
+                "reason": "Grounded reel caption"} for cue in seq["captions"])
+    return ops
+
+
+async def prepare_reel_output(seq, row, body, user_id, project_id, music_asset=None):
+    """Reuse the standard grounded copy/narration pipeline on one draft.
+
+    Only the batch's final version-checked write publishes these operations.
+    Narration synthesis is metered and remains subject to the beta opt-in.
+    """
+    plan = {"user_id": user_id, "project_id": project_id,
+            "objective": body.objective or "Create a standalone reel",
+            "candidates": [{"text": row["text"]}],
+            "operations": reel_operations(seq)}
+    prefs = body.output_languages
+    if prefs.voiceover_language or prefs.overlay_request or prefs.original_audio != "preserve":
+        await prepare_output_languages(plan, {"sequences": [seq], "active_sequence_id": seq["id"]},
+                                       prefs, include_captions=body.include_captions)
+    if music_asset is not None:
+        end = max(op["payload"]["timeline_start"] + op["payload"]["duration"]
+                  for op in plan["operations"] if op["operation"] == "add_clip")
+        source_start = round(body.music_source_start_sec * 1000)
+        available = round(float(music_asset.get("duration_sec") or 0) * 1000)
+        if source_start + end > available:
+            raise fail("Selected music is too short to cover this reel. Choose a longer audio asset.")
+        fade, _ = bounded_fade_ticks(clip_duration_ticks=end, ticks_per_second=1000,
+                                     requested_fade_sec=body.music_fade_sec)
+        transition = {"kind": "fade", "duration": fade} if fade else None
+        track = next(t for t in seq["tracks"] if t["kind"] == "audio")
+        plan["operations"].append({"operation": "add_music_bed",
+            "reason": "User-selected music under this independent reel",
+            "payload": {"sequence_id": seq["id"], "track_id": track["id"],
+                        "asset_id": music_asset["id"], "timeline_start": 0,
+                        "duration": end, "source_start": source_start,
+                        "source_duration": end, "volume": body.music_volume,
+                        "transition_in": transition, "transition_out": transition,
+                        "metadata": {"ai_plan": True, "music_bed": True,
+                                     "user_selected_music": True}}})
+        apply_music_ducking_policy(plan, body)
+    # Validate canonical clips/cues before changing the sequence.
+    tracks = {t["id"]: [] for t in seq["tracks"]}
+    captions = []
+    for op in plan["operations"]:
+        payload = dict(op["payload"])
+        payload.setdefault("id", str(uuid.uuid4()))
+        if op["operation"] == "add_caption":
+            captions.append(CaptionCue.model_validate(payload).model_dump(mode="json"))
+        else:
+            tracks[payload["track_id"]].append(Clip.model_validate(payload).model_dump(mode="json"))
+    for track in seq["tracks"]:
+        track["clips"] = tracks[track["id"]]
+    seq["captions"] = captions
+
+
 async def generate_repurpose_sequences(project,state,body,user_id):
     if not 2<=body.reel_count<=MAX_REPURPOSE_REELS or not 15<=body.target_duration_sec<=60:
         raise fail(f"Request 2–{MAX_REPURPOSE_REELS} reels, each approximately 15–60 seconds.")
     if body.preserve_all_source:
         raise fail("Preserving every original frame requires a single chronological edit, not separate highlights.")
     prefs=body.output_languages
-    if prefs.voiceover_language or prefs.overlay_request or prefs.original_audio!="preserve" or prefs.caption_source=="narration" or prefs.caption_granularity=="word" or body.music_asset_id:
-        raise fail("Batch repurposing currently preserves original speech with optional translated phrase captions. Narration, generated overlays and added music are not yet supported in batch mode.")
+    if prefs.caption_granularity=="word":
+        raise fail("Batch repurposing currently supports phrase subtitles only.")
+    if prefs.caption_source=="narration" and not prefs.voiceover_language:
+        raise fail("Narration subtitles require a requested voiceover.")
+    if prefs.voiceover_language:
+        if not settings.VOICEOVER_ENABLED or not settings.OPENAI_API_KEY:
+            raise fail("AI voiceover is an opt-in beta feature and is not enabled on this server.",503)
+        if body.include_captions and prefs.caption_source!="source":
+            from services.narration_alignment import ensure_alignment_available
+            ensure_alignment_available()
+    if prefs.overlay_request and not prefs.overlay_language:
+        raise fail("Which language should the on-screen text use?")
     db=get_db()
     project_id=project["id"]
+    music_asset=None
+    if body.music_asset_id:
+        music_asset=await db.assets.find_one({"id":body.music_asset_id,"user_id":user_id,
+            "project_id":project_id,"kind":"audio","purpose":{"$ne":"reference"},
+            "processing_status":"ready","upload_status":"uploaded"},{"_id":0})
+        if not music_asset or (music_asset.get("media_metadata") or {}).get("generated_voiceover"):
+            raise fail("Choose an uploaded, ready music audio asset from this project.")
     assets=await db.assets.find({"user_id":user_id,"project_id":project_id,"kind":"video",
         "purpose":{"$ne":"reference"},"processing_status":"ready","upload_status":"uploaded"},{"_id":0}).to_list(2)
     if len(assets)!=1:
@@ -477,7 +571,14 @@ async def generate_repurpose_sequences(project,state,body,user_id):
         if not selected:
             raise fail("No distinct highlights met the requested length.")
         sequences=[create_sequence(row,asset,record,index+1,body.reel_count,body) for index,row in enumerate(selected)]
-        await translate_sequences(sequences,body,user_id,project_id)
+        enhanced=bool(prefs.voiceover_language or prefs.overlay_request or prefs.original_audio!="preserve" or music_asset)
+        if enhanced:
+            for seq,row in zip(sequences,selected,strict=True):
+                await prepare_reel_output(seq,row,body,user_id,project_id,music_asset)
+            if not (prefs.voiceover_language or prefs.overlay_request or prefs.original_audio!="preserve"):
+                await translate_sequences(sequences,body,user_id,project_id)
+        else:
+            await translate_sequences(sequences,body,user_id,project_id)
         if body.reference_asset_id:
             profile=await load_reference_style(user_id,body.reference_asset_id)
             for seq in sequences:
@@ -488,9 +589,16 @@ async def generate_repurpose_sequences(project,state,body,user_id):
                                         "purpose":{"$ne":"reference"},"processing_status":"ready"},{"_id":1}):
             raise fail("The original source was removed during processing.",409)
         for seq in sequences:
-            ops = [{"operation":"add_clip","payload":clip} for track in seq["tracks"]
-                   if track["kind"]=="video" for clip in track["clips"]]
-            ops.extend({"operation":"add_caption","payload":cue} for cue in seq["captions"])
+            ops = reel_operations(seq)
+            # Revalidate all generated/selected audio before publishing any reel.
+            for op in ops:
+                if op["operation"] in {"add_music_bed","add_voiceover"}:
+                    audio=await db.assets.find_one({"id":op["payload"]["asset_id"],
+                        "user_id":user_id,"project_id":project_id,"kind":"audio",
+                        "purpose":{"$ne":"reference"},"processing_status":"ready",
+                        "upload_status":"uploaded"},{"_id":0,"duration_sec":1})
+                    if not audio or op["payload"]["source_start"]+op["payload"]["source_duration"] > round(float(audio.get("duration_sec") or 0)*1000)+1:
+                        raise fail("A reel audio asset became unavailable during processing.",409)
             compliance = inspect_requirements(operations=ops, body=body, ticks_per_second=1000)
             if compliance["status"] == "failed":
                 raise fail(next(i["message"] for i in compliance["issues"] if i["severity"]=="error"))
