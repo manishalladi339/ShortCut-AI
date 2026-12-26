@@ -26,6 +26,7 @@ from services.analysis_cache import analysis_signature
 from services.ai_meter import reserve_call, record_response
 from services.highlight_scoring import heuristic_highlight_score
 from services.reframing import build_reframe_suggestion
+from services.dense_tracking import refine_subject_reframe
 from services.dead_air import compact_source_ranges
 from services.speech_quality import protect_speech_ranges, verified_source_cues, SpeechQualityError
 from services.output_languages import LANGUAGES, localized_copy, translated_caption, prepare_output_languages
@@ -572,6 +573,23 @@ async def generate_repurpose_sequences(project,state,body,user_id):
         if not selected:
             raise fail("No distinct highlights met the requested length.")
         sequences=[create_sequence(row,asset,record,index+1,body.reel_count,body) for index,row in enumerate(selected)]
+        # Bound local tracking work across all reels. Existing sampled motion
+        # remains available beyond this budget.
+        tracking_budget=120.0
+        if body.smart_reframe:
+            for seq in sequences:
+                for track in seq["tracks"]:
+                    if track["kind"]!="video":
+                        continue
+                    for index,clip in enumerate(track["clips"]):
+                        duration=clip["source_duration"]/1000
+                        if not .5<=duration<=20 or duration>tracking_budget:
+                            continue
+                        tracking_budget-=duration
+                        start=clip["source_start"]/1000
+                        suggestion=await refine_subject_reframe(record,asset,start,start+duration,1080,1920)
+                        track["clips"][index]=Clip.model_validate({**clip,"transform":suggestion["transform"] if suggestion else {},
+                            "metadata":{**clip["metadata"],"reframe":{k:v for k,v in suggestion.items() if k!="transform"} if suggestion else None}}).model_dump(mode="json")
         # Reject an insufficient chosen music asset before any per-reel copy
         # or synthesis calls; no paid work to prepare an infeasible batch.
         if music_asset:
