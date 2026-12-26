@@ -51,7 +51,9 @@ export default function CreateVideo() {
   const [phase,setPhase]=useState<CopyKey|null>(null); const [error,setError]=useState("");
   const [clarification,setClarification]=useState<{kind:"create"|"change",question:string}|null>(null);
   const [answer,setAnswer]=useState("");
+  const [showAllQuality,setShowAllQuality]=useState(false);
   const [result,setResult]=useState<ExportArtifact|null>(null); const [state,setState]=useState<ProjectState|null>(null);
+  useEffect(()=>{setShowAllQuality(false);},[result?.id]);
   const [selectedSequenceId,setSelectedSequenceId]=useState<string|null>(null);
   const [artifacts,setArtifacts]=useState<ExportArtifact[]>([]);
   const [batchProgress,setBatchProgress]=useState<string|null>(null);
@@ -522,13 +524,17 @@ export default function CreateVideo() {
         {isPreview?<><Text style={{color:colors.textMedium}}>{t("previewHelp")}</Text><Button testID="approve-final-export" label={t("approveExport")} disabled={busy||result?.qa_status==="failed"} onPress={()=>void approveExport()}/></>:<>{Platform.OS==="ios"&&<Button label={t("savePhotos")} disabled={busy||result?.qa_status==="failed"} onPress={()=>void saveOrShare("save")}/>}<Button label={t(Platform.OS==="web"?"watch":"shareVideo")} disabled={busy||result?.qa_status==="failed"} onPress={()=>void saveOrShare("share")}/></>}
         {result?.qa_report&&<View style={{padding:12,gap:8,borderRadius:12,backgroundColor:colors.surface1}}>
           <Text style={[typography.bodyMed,{color:result.qa_status==="failed"?colors.danger:colors.textHigh}]}>{t(result.qa_status==="passed"?"qualityPassed":result.qa_status==="failed"?"qualityFailed":"qualityReview")}</Text>
-          {result.qa_report.issues.slice(0,8).map((issue,i)=><View key={issue.code+i} style={{gap:3}}><Text style={{color:issue.severity==="error"?colors.danger:colors.textMedium}}>{issue.message}</Text>{issue.suggested_action&&<Text style={{color:colors.textLow,fontSize:12}}>{issue.suggested_action}</Text>}</View>)}
+          {[...result.qa_report.issues].sort((a,b)=>Number(b.severity==="error")-Number(a.severity==="error")).slice(0,showAllQuality?undefined:8).map((issue,i)=>{
+            const key=({"color.sample_shift":"colorDriftWarning","color.dolby_base_only":"colorDolbyWarning","color.hdr_normalized":"colorHdrWarning","color.source_tags_unknown":"colorUnknownWarning"} as Record<string,CopyKey>)[issue.code];
+            return <View key={issue.code+i} style={{gap:3}}><Text style={{color:issue.severity==="error"?colors.danger:colors.textMedium}}>{key?t(key):issue.message}</Text>{!key&&issue.suggested_action&&<Text style={{color:colors.textLow,fontSize:12}}>{issue.suggested_action}</Text>}</View>;
+          })}
           {isPreview&&result.qa_report.issues.some(issue=>issue.auto_fixable)&&<>
             <Button label={t("qualityRepair")} variant="secondary" disabled={busy} onPress={()=>void prepareQualityRepair()}/>
             <Text style={{color:colors.textMedium,fontSize:12}}>{t("repairConsent")}</Text>
             <Button label={t("autoRepair")} variant="secondary" disabled={busy} onPress={()=>void repairAndRecheck()}/>
           </>}
-          {result.qa_report.issues.length>8&&<Text style={{color:colors.textLow}}>+ {result.qa_report.issues.length-8}</Text>}
+          {result.qa_report.issues.length>8&&<Button label={t(showAllQuality?"qualityShowLess":"qualityShowAll")} variant="secondary" onPress={()=>setShowAllQuality(v=>!v)}/>}
+
         </View>}
       </>}
       {hasEdit&&<>
