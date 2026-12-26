@@ -935,7 +935,14 @@ async def build_plan(
         music_alignment = None
         if body.music_beat_sync:
             music_source_start,music_alignment=await align_music(music_asset,operations,start_tick=music_source_start,
-                duration_ticks=output_duration,ticks_per_second=ticks_per_second)
+                duration_ticks=output_duration,ticks_per_second=ticks_per_second,retime_visuals=body.music_retime_visuals)
+            if body.music_retime_visuals:
+                for candidate in ordered:
+                    parts=[op["payload"] for op in operations if op["operation"]=="add_clip" and
+                           (op["payload"].get("metadata") or {}).get("source_intelligence_id")==candidate["intelligence_id"] and
+                           (op["payload"].get("metadata") or {}).get("source_unit_index")==candidate["unit_index"]]
+                    if parts:
+                        candidate["planned_duration_sec"]=round(sum(p["duration"] for p in parts)/ticks_per_second,3)
         music_fade_ticks, music_fade_meta = bounded_fade_ticks(
             clip_duration_ticks=output_duration,
             ticks_per_second=ticks_per_second,
