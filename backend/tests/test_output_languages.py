@@ -149,7 +149,8 @@ def test_scoped_translation_only_changes_fully_contained_cues(monkeypatch):
         assert kwargs["payload"]["captions"]==[{"text":"Add salt","seconds":2}]
         return {"captions":["नमक डालें"],"overlay":"","narration":"","key":"mock"}
     monkeypatch.setattr(output_languages,"localized_copy",fake_copy)
-    state={"active_sequence_id":"s","sequences":[{"id":"s","timebase":{"numerator":1000,"denominator":1},
+    state={"project_id":"p","user_id":"u","version":1,"created_at":"2026-12-26","updated_at":"2026-12-26",
+        "active_sequence_id":"s","sequences":[{"id":"s","name":"Main","timebase":{"numerator":1000,"denominator":1},
         "captions":[{"id":"a","start":1000,"duration":2000,"text":"Add salt"},
                     {"id":"b","start":4000,"duration":2000,"text":"Crossing"},
                     {"id":"c","start":7000,"duration":1000,"text":"Later"}]}]}

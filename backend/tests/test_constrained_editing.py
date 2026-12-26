@@ -217,7 +217,8 @@ def test_local_music_request_does_not_change_a_full_length_music_bed():
     state=_state()
     proposal=build_constrained_proposal(project_id="project-1",user_id="user-1",state=state,
                                         instruction="Lower the music in the intro")
-    assert proposal["operations"][0]["operation"]=="scope_music_volume"
+    from models.constrained_edit import ConstrainedEditOperation
+    assert ConstrainedEditOperation(**proposal["operations"][0]).operation=="scope_music_volume"
     changed=apply_constrained_operations(state=state,operations=proposal["operations"])
     music=next(t for t in changed["sequences"][0]["tracks"] if t["id"]=="audio")["clips"]
     assert [(x["timeline_start"],x["duration"],x["source_start"],x["source_duration"],x["volume"]) for x in music]==[

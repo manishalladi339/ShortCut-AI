@@ -30,6 +30,7 @@ class ConstrainedEditOperation(BaseModel):
     operation: Literal[
         "remove_clip",
         "set_clip_properties",
+        "scope_music_volume",
         "update_caption",
         "translate_caption",
         "remove_caption",
