@@ -323,6 +323,15 @@ async def apply_plan(
         )
         track["clips"].append(clip.model_dump(mode="json"))
 
+    compliance=(plan.get("evaluation") or {}).get("instruction_compliance")
+    if isinstance(compliance,dict) and not skipped_operation_ids:
+        for seq in candidate["sequences"]:
+            if any(sid==seq["id"] for sid,_ in touched_video_tracks):
+                seq.setdefault("metadata",{})["instruction_compliance"]=copy.deepcopy(compliance)
+    else:
+        for seq in candidate["sequences"]:
+            if any(sid==seq["id"] for sid,_ in touched_video_tracks):
+                seq.setdefault("metadata",{}).pop("instruction_compliance",None)
     now = utc_now()
     candidate["version"] = state["version"] + 1
     candidate["updated_at"] = now
