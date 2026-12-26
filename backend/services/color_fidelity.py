@@ -22,11 +22,11 @@ def decode_frame(path, time_sec, transfer, normalize=""):
     pix="yuv420p10le" if hdr else "yuv420p"
     prefix=normalize+"," if normalize else ""
     result=subprocess.run([settings.FFMPEG_PATH,"-v","error","-ss",f"{time_sec:.6f}","-i",str(path),
-        "-frames:v","1","-vf",prefix+f"scale={SIZE}:{SIZE},format={pix}",
-        "-pix_fmt",pix,"-f","rawvideo","pipe:1"],capture_output=True,timeout=8)
-    samples=np.frombuffer(result.stdout,dtype="<u2" if hdr else np.uint8)
-    if result.returncode or samples.size!=SIZE*SIZE*3//2:
+        "-filter_threads","1","-frames:v","1","-vf",prefix+f"scale={SIZE}:{SIZE},format={pix}",
+        "-an","-sn","-c:v","rawvideo","-threads:v","1","-pix_fmt",pix,"-f","rawvideo","pipe:1"],capture_output=True,timeout=12)
+    if result.returncode or len(result.stdout)!=SIZE*SIZE*3//2*(2 if hdr else 1):
         return None
+    samples=np.frombuffer(result.stdout,dtype="<u2" if hdr else np.uint8)
     return samples.astype(np.float32)/(1023 if hdr else 255)
 
 
