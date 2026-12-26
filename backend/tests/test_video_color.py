@@ -205,3 +205,16 @@ def test_early_color_preflight_rejects_only_incompatible_original_video():
     assert source_color_error("video",{}) is None
     assert source_color_error("video",None) is None
     assert source_color_error("audio",unsupported) is None
+
+
+def test_delivery_color_verification_checks_every_tag():
+    from services.video_color import delivery_color_mismatches
+    for transfer in ("bt709","arib-std-b67","smpte2084"):
+        hdr=transfer!="bt709"
+        metadata={"color_transfer":transfer,"color_primaries":"bt2020" if hdr else "bt709",
+                  "color_space":"bt2020nc" if hdr else "bt709","color_range":"tv"}
+        policy={"output_transfer":transfer}
+        assert delivery_color_mismatches(metadata,policy)==[]
+        for key in metadata:
+            assert delivery_color_mismatches({**metadata,key:"unknown"},policy)==[key]
+    assert delivery_color_mismatches({},{"output_transfer":"unknown"})==["output_transfer"]
