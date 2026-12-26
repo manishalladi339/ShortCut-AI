@@ -23,7 +23,7 @@ from services.constrained_editing import (
     build_constrained_proposal,
 )
 from services.creator_memory import refresh_creator_memory
-from services.edit_intent_language import interpret_edit
+from services.edit_intent_language import interpret_edit, direct_edit_instruction
 from services.output_languages import caption_language_revision
 from services.voiceover_revision import build_voiceover_revision, parse_voiceover_command
 from services.rate_limit import enforce_rate_limit
@@ -59,7 +59,10 @@ async def create_constrained_edit(
     try:
         # Only the new conversational client opts into the paid adapter. Legacy callers retain their existing deterministic behavior.
         direct_variant=instruction.strip().lower() in {"create new variant","make a completely new variant while preserving this reel"}
-        if body.locale and settings.OPENAI_API_KEY and not direct_variant and not parse_voiceover_command(instruction):
+        direct=direct_edit_instruction(instruction,body.locale) if body.locale else None
+        if direct:
+            instruction,localized_interpretation=direct
+        elif body.locale and settings.OPENAI_API_KEY and not direct_variant and not parse_voiceover_command(instruction):
             if not settings.AI_FEATURES_ENABLED:
                 raise _error("ai.disabled", "AI editing is temporarily unavailable", 503)
             await enforce_rate_limit(
