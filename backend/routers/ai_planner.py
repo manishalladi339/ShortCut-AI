@@ -21,6 +21,7 @@ from services.apply_ai_plan import apply_plan
 from services.music_ducking import apply_music_ducking_policy
 from services.planner_evaluation import evaluate_plan
 from services.instruction_compliance import inspect_requirements
+from services.audio_cleanup import apply_source_cleanup
 from services.rate_limit import enforce_rate_limit
 from services.usage_limits import enforce_daily_ai_plan_limit
 from services.repurpose import generate_repurpose_sequences
@@ -116,6 +117,7 @@ async def create_ai_edit_plan(
         if reference:
             apply_reference_style(plan, reference, body.objective or "", allow_color=body.reference_color_grading)
     apply_music_ducking_policy(plan, body)
+    apply_source_cleanup(plan, body)
     plan["evaluation"] = evaluate_plan(plan)
     sequence = next(s for s in state["sequences"] if s["id"] == state["active_sequence_id"])
     compliance = inspect_requirements(operations=plan["operations"], body=body,

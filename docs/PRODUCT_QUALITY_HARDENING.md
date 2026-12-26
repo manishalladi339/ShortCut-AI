@@ -100,3 +100,12 @@ only through explicit user decisions, and never fabricate missing speech.
 - Process-story evaluation distinguishes visual and transcript evidence IDs.
 - These checks validate the interpreted structured requirements, not free-text
   interpretation, linguistic accuracy, perceived quality, or every creative goal.
+
+## Ninth implementation batch
+- Explicit opt-in source noise reduction with bounded FFmpeg high-pass and FFT
+  denoise filters (light/strong). Applied consistently to standard and batch
+  edits, never to music/voiceover tracks. Default is off. Existing global
+  loudness mastering remains a separate delivery policy, not noise reduction.
+- Intent interpretation and compliance account for the selected mode. Synthetic
+  signal tests measure rumble reduction, tone retention and duration; actual
+  speech quality, difficult noise and iPhone playback need real fixtures.

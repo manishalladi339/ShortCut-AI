@@ -249,7 +249,8 @@ def create_sequence(row, asset, record, index, requested_count, body):
         clips.append(Clip(id=str(uuid.uuid4()),asset_id=asset["id"],timeline_start=cursor,
             duration=duration,source_start=start,source_duration=duration,
             **({"transform":transform} if transform else {}),
-            metadata={"repurpose":True,"source_intelligence_id":record["id"],"speech_source":True}))
+            metadata={"repurpose":True,"source_intelligence_id":record["id"],"speech_source":True,
+                      **({"audio_cleanup":body.audio_cleanup} if body.audio_cleanup!="off" else {})}))
         cursor += duration
     cues=[]
     if body.include_captions:

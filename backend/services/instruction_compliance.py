@@ -43,6 +43,8 @@ def inspect_requirements(*, operations, body, ticks_per_second):
         issue("intent.unrequested_grade","A colour grade was applied without permission.")
     if not body.smart_reframe and any((c.get("metadata") or {}).get("reframe") for c in visual):
         issue("intent.unrequested_reframe","Automatic reframing was applied despite being disabled.")
+    if any((c.get("metadata") or {}).get("audio_cleanup","off") != body.audio_cleanup for c in video):
+        issue("intent.audio_cleanup","The source noise reduction setting contradicts the request.")
     expected = {"preserve":1., "mute":0., "duck":.25}[prefs.original_audio]
     if any(not math.isclose(float(c.get("volume",1.)),expected,abs_tol=1e-6) for c in video):
         issue("intent.source_audio","Source clip volume contradicts the original-audio setting.")

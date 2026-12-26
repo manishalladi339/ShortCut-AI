@@ -127,6 +127,7 @@ class CreateAIEditPlanRequest(BaseModel):
     objective: str | None = Field(default=None, max_length=2000)
     reference_asset_id: str | None = Field(default=None, max_length=120)
     reference_color_grading: bool = False
+    audio_cleanup: Literal["off", "light", "strong"] = "off"
     story_strategy: Literal["auto", "speech", "process"] = "auto"
     reel_count: int = Field(default=1, ge=1, le=MAX_REPURPOSE_REELS)
     locale: Literal["en", "hi", "te", "ta", "kn", "ml"] | None = None

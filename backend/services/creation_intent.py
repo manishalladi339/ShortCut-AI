@@ -42,6 +42,11 @@ def apply_brief(body: CreateAIEditPlanRequest, content: str) -> CreateAIEditPlan
                 if type(data[key]) is not bool:
                     raise ValueError("Invalid " + key)
                 updates[key] = data[key]
+        cleanup = data.get("audio_cleanup")
+        if cleanup is not None:
+            if cleanup not in ("off", "light", "strong"):
+                raise ValueError("Invalid audio cleanup mode")
+            updates["audio_cleanup"] = cleanup
         strategy = data.get("story_strategy")
         if strategy is not None:
             if strategy not in ("auto", "speech", "process"):
@@ -81,13 +86,17 @@ async def interpret_creation(body: CreateAIEditPlanRequest, context: list[dict])
         "reference_color_grading (true ONLY if the creator explicitly asks to copy the reference color grade; "
         "false when the creator asks to preserve original appearance, otherwise null). "
         "Uploading a reference alone never authorizes a color change. "
+        "audio_cleanup (light only when explicitly asked to reduce background noise or clean recorded audio; "
+        "strong only when explicitly asking for strong noise reduction; off if asked to keep audio untouched; "
+        "null otherwise). This supports steady noise and rumble reduction, not removing individual voices, "
+        "music, clipping or strong echo. Ask for clarification if those unsupported requirements are essential. "
         "story_strategy (process for clearly sequential cooking recipes, tutorials, demonstrations, "
         "or other procedures where source order and silent actions matter; speech for spoken highlights; "
         "auto otherwise). Use supplied observed media evidence and the request; do not invent steps. "
         "clarification (one short question in the user's language only if an important ambiguity or unsupported "
         "explicit requirement prevents a faithful edit; otherwise null). For vague requests such as 'make it good', "
         "choose reasonable creative defaults and do not ask needless questions. Do not promise virality, "
-        "new footage, audio enhancement, music generation or unsupported effects. "
+        "new footage, perfect audio restoration, music generation or unsupported effects. "
         "Return output_languages as an object containing only explicitly requested output settings: "
         "caption_language (original/en/hi/te/ta/kn/ml), caption_source (auto/source/narration), "
         "caption_granularity (phrase/word; word only for explicitly requested word-by-word captions "

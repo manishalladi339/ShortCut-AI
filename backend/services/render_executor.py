@@ -27,6 +27,7 @@ from tempfile import TemporaryDirectory
 from core.config import settings
 from models.render_plan import RenderPlan
 from services.audio_mastering import AudioMasteringError, master_audio
+from services.audio_cleanup import source_cleanup_filter
 from services.caption_rendering import build_ass_document
 from services.storage import materialize
 from services.media_probe import probe
@@ -535,6 +536,7 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                 current_video = out_label
 
             prepared_audio: list[tuple[object, str]] = []
+            cleanup_count = 0
             for idx, clip in enumerate(audio_clips):
                 input_index = clip_input_index[clip.clip_id]
                 source_start = _ticks_to_seconds(
@@ -576,6 +578,14 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                     f"{_atempo_chain(clip.playback_rate)},"
                     f"atrim=duration={target_duration:.6f},"
                 )
+                if clip.track_kind == "video" and clip.volume > 0:
+                    try:
+                        cleanup = source_cleanup_filter(clip.metadata.get("audio_cleanup", "off"))
+                    except ValueError as exc:
+                        raise RenderExecutionError(str(exc)) from exc
+                    if cleanup:
+                        audio_filter += cleanup + ","
+                        cleanup_count += 1
                 in_kind = _transition_kind(clip.transition_in)
                 out_kind = _transition_kind(clip.transition_out)
                 if clip.track_kind == "audio" and in_kind not in {None, "fade"}:
@@ -732,5 +742,6 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
         "audio_source_count": len(audio_clips),
         "ducked_audio_source_count": len(ducked_audio),
         "caption_count": len(plan.captions),
+        "audio_cleanup_source_count": cleanup_count,
         "audio_mastering": audio_mastering,
     }
