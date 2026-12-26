@@ -124,3 +124,45 @@ def test_reference_does_not_change_color_without_explicit_opt_in():
     reference_style.apply_reference_style(plan, profile, "Match the editing pace")
     assert "metadata" not in plan["operations"][0]["payload"]
     assert not CreateAIEditPlanRequest().reference_color_grading
+
+
+def test_reference_blend_uses_equal_pacing_and_only_shared_aesthetics():
+    fast = {"median_shot_sec": 1.0, "color_grade": "warm",
+            "framing": "wide", "caption_preset": "social", "caption_position": "lower",
+            "opening": "result_first", "private_text": "do not copy"}
+    slow = {"median_shot_sec": 5.0, "color_grade": "cool",
+            "framing": "close_up", "caption_preset": "social", "caption_position": "lower",
+            "opening": "wide_first", "private_text": "other"}
+    result = reference_style.blend_reference_profiles([fast, slow])
+    assert result == reference_style.blend_reference_profiles([slow, fast])
+    assert result["median_shot_sec"] == 3 and result["pace"] == "moderate"
+    assert result["reference_count"] == 2 and result["color_grade"] == "natural"
+    assert result["framing"] == "mixed" and result["opening"] == "unknown"
+    assert result["caption_preset"] == "social" and result["caption_position"] == "lower"
+    assert "private_text" not in result
+
+
+def test_multi_reference_schema_preserves_legacy_and_rejects_ambiguous_requests():
+    assert CreateAIEditPlanRequest(reference_asset_id="one").reference_asset_ids == []
+    assert CreateAIEditPlanRequest(reference_asset_ids=["one","two"]).reference_asset_ids == ["one","two"]
+    for kwargs in ({"reference_asset_ids":["one","one"]},
+                   {"reference_asset_ids":["a","b","c","d"]},
+                   {"reference_asset_ids":[" "]},
+                   {"reference_asset_id":"one","reference_asset_ids":["two"]}):
+        with pytest.raises(ValidationError):
+            CreateAIEditPlanRequest(**kwargs)
+
+
+def test_multi_reference_preflight_checks_ownership_before_analysis(monkeypatch):
+    calls=[]
+    class Assets:
+        async def find_one(self, selector, projection):
+            return {"id":"owned"} if selector["id"]=="owned" and selector["user_id"]=="u" else None
+    monkeypatch.setattr(reference_style,"get_db",lambda:SimpleNamespace(assets=Assets()))
+    async def fake_load(user_id, asset_id):
+        calls.append(asset_id)
+        return {"median_shot_sec":2}
+    monkeypatch.setattr(reference_style,"load_reference_style",fake_load)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(reference_style.load_blended_reference_style("u",["owned","foreign"]))
+    assert exc.value.status_code==409 and not calls
