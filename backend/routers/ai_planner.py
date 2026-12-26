@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from core.config import settings
 from services.ai_meter import project_ai_scope
+from services.ai_consent import require_ai_consent
 from services.creation_intent import interpret_creation
 from core.deps import get_current_user
 from db.mongo import get_db
@@ -82,6 +83,7 @@ async def create_ai_edit_plan(
         if body.locale:
             if not settings.OPENAI_API_KEY:
                 raise HTTPException(503, detail="AI is not configured. Quick Cut is still available.")
+            await require_ai_consent(user["id"])
             sources = await db.assets.find(
                 {"project_id": project_id, "user_id": user["id"], "processing_status": "ready", "purpose": {"$ne": "reference"}},
                 {"_id": 0, "id": 1, "filename": 1, "kind": 1, "duration_sec": 1},
@@ -243,6 +245,7 @@ async def repurpose_long_video(
     """Create one editable sequence per distinct, grounded spoken highlight."""
     if not settings.AI_FEATURES_ENABLED or not settings.OPENAI_API_KEY:
         raise HTTPException(503, detail="AI repurposing is not configured.")
+    await require_ai_consent(user["id"])
     await enforce_rate_limit(scope="ai.repurpose", key=user["id"], limit=settings.AI_PLAN_RATE_LIMIT,
                              window_seconds=settings.EXPENSIVE_ACTION_RATE_WINDOW_SEC)
     db = get_db()
