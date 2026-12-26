@@ -25,6 +25,7 @@ from services.constrained_editing import (
 from services.creator_memory import refresh_creator_memory
 from services.edit_intent_language import interpret_edit
 from services.output_languages import caption_language_revision
+from services.voiceover_revision import build_voiceover_revision, parse_voiceover_command
 from services.rate_limit import enforce_rate_limit
 from services.semantic_broll_editing import build_semantic_broll_replacements
 from services.qa_fix_planning import build_qa_fix_proposal
@@ -58,7 +59,7 @@ async def create_constrained_edit(
     try:
         # Only the new conversational client opts into the paid adapter. Legacy callers retain their existing deterministic behavior.
         direct_variant=instruction.strip().lower() in {"create new variant","make a completely new variant while preserving this reel"}
-        if body.locale and settings.OPENAI_API_KEY and not direct_variant:
+        if body.locale and settings.OPENAI_API_KEY and not direct_variant and not parse_voiceover_command(instruction):
             if not settings.AI_FEATURES_ENABLED:
                 raise _error("ai.disabled", "AI editing is temporarily unavailable", 503)
             await enforce_rate_limit(
@@ -84,34 +85,42 @@ async def create_constrained_edit(
                        "scope_start_sec": body.scope_start_sec, "scope_end_sec": body.scope_end_sec}
             with project_ai_scope(user["id"], project_id):
                 instruction, localized_interpretation = await interpret_edit(body.instruction, body.locale, context=context)
+        language_cache = {}
         with project_ai_scope(user["id"], project_id):
-            language_revision = await caption_language_revision(
-                user_id=user["id"], project_id=project_id, state=state,
-                instruction=instruction, scope_start_sec=body.scope_start_sec,
-                scope_end_sec=body.scope_end_sec,
-            )
-            language_cache = {}
-            if language_revision is not None:
-                additional_intents, additional_operations, language_cache = language_revision
-            else:
-                additional_intents, additional_operations = await build_semantic_broll_replacements(
-                    project_id=project_id,
-                    user_id=user["id"],
-                    state=state,
-                    instruction=instruction,
-                    scope_start_sec=body.scope_start_sec,
+            narration_proposal = await build_voiceover_revision(
+                project_id=project_id,user_id=user["id"],state=state,instruction=instruction,
+                scope_start_sec=body.scope_start_sec,scope_end_sec=body.scope_end_sec)
+        if narration_proposal is not None:
+            proposal = narration_proposal
+        else:
+            with project_ai_scope(user["id"], project_id):
+                language_revision = await caption_language_revision(
+                    user_id=user["id"], project_id=project_id, state=state,
+                    instruction=instruction, scope_start_sec=body.scope_start_sec,
                     scope_end_sec=body.scope_end_sec,
                 )
-        proposal = build_constrained_proposal(
-            project_id=project_id,
-            user_id=user["id"],
-            state=state,
-            instruction=instruction,
-            scope_start_sec=body.scope_start_sec,
-            scope_end_sec=body.scope_end_sec,
-            additional_intents=additional_intents,
-            additional_operations=additional_operations,
-        )
+                language_cache = {}
+                if language_revision is not None:
+                    additional_intents, additional_operations, language_cache = language_revision
+                else:
+                    additional_intents, additional_operations = await build_semantic_broll_replacements(
+                        project_id=project_id,
+                        user_id=user["id"],
+                        state=state,
+                        instruction=instruction,
+                        scope_start_sec=body.scope_start_sec,
+                        scope_end_sec=body.scope_end_sec,
+                    )
+            proposal = build_constrained_proposal(
+                project_id=project_id,
+                user_id=user["id"],
+                state=state,
+                instruction=instruction,
+                scope_start_sec=body.scope_start_sec,
+                scope_end_sec=body.scope_end_sec,
+                additional_intents=additional_intents,
+                additional_operations=additional_operations,
+            )
     except ValueError as exc:
         raise _error("constrained_edit.unsupported_or_empty", str(exc)) from exc
 
@@ -279,6 +288,24 @@ async def apply_constrained_edit(
     ]
     if not selected:
         raise _error("constrained_edit.empty_selection", "Select at least one change")
+
+    narration_operations = [op for op in selected if op.get("operation")=="add_reviewed_voiceover"]
+    if narration_operations:
+        if len(all_operations)!=1 or len(selected)!=1:
+            raise _error("constrained_edit.narration_atomic","Narration and disclosure must be applied together.")
+        payload=narration_operations[0]["payload"]
+        clip=payload["clip"]
+        asset=await db.assets.find_one({"id":clip["asset_id"],"user_id":user["id"],
+            "project_id":project_id,"kind":"audio","purpose":{"$ne":"reference"},
+            "processing_status":"ready","upload_status":"uploaded"},{"_id":0})
+        seq=next((s for s in state["sequences"] if s["id"]==payload["sequence_id"]),None)
+        if not asset or not seq or not (asset.get("media_metadata") or {}).get("generated_voiceover"):
+            raise _error("constrained_edit.narration_unavailable","Generated narration is no longer available.",409)
+        tb=seq["timebase"]
+        tps=tb["numerator"]/tb["denominator"]
+        if (asset.get("language")!=(clip.get("metadata") or {}).get("output_language")
+            or clip["source_start"]+clip["source_duration"]>round(float(asset.get("duration_sec") or 0)*tps)+1):
+            raise _error("constrained_edit.narration_changed","The generated narration source changed.",409)
 
     replacement_operations = [
         operation
