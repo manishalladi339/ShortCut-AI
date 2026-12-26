@@ -1509,6 +1509,31 @@ def apply_constrained_operations(
                 raise ValueError("QA repair target caption no longer exists")
 
             replacements = deepcopy(payload.get("replacements") or [])
+            from services.caption_qa_policy import can_retime,caption_lane,measured_long_caption_parts
+            cue_style=cue.get("style") or {}
+            if not can_retime(cue_style):
+                lane=caption_lane(cue_style)
+                previous_end=max((int(other["start"])+int(other["duration"])
+                    for other in sequence.get("captions",[]) if other["id"]!=cue["id"]
+                    and (other["start"],other["id"])<(cue["start"],cue["id"])
+                    and caption_lane(other.get("style"))==lane),default=-1)
+                visual_end=max((c["timeline_start"]+c["duration"] for t in sequence.get("tracks",[])
+                    if t["kind"]=="video" and not t.get("muted") for c in t.get("clips",[])
+                    if c.get("enabled",True)),default=0)
+                expected=measured_long_caption_parts(cue,previous_end=previous_end,visual_end=visual_end)
+                actual=[{"start":item.get("start"),"duration":item.get("duration"),"text":item.get("text"),
+                    "measured_word_spans":(item.get("style") or {}).get("measured_word_spans")} for item in replacements]
+                if not expected or actual!=expected or payload.get("qa_issue_codes")!=["captions.long_text"]:
+                    raise ValueError("Measured caption repair must follow the stored word timing exactly.")
+                for item,part in zip(replacements,expected):
+                    style={**cue_style,"measured_word_spans":part["measured_word_spans"],"original_text":part["text"],
+                        "qa_repaired":True,"qa_source_export_id":payload["source_export_id"],
+                        "qa_issue_codes":["captions.long_text"]}
+                    if cue_style.get("source")=="narration_transcript":
+                        style["narration_relative_start"]=cue_style["narration_relative_start"]+part["start"]-cue["start"]
+                        style["narration_duration"]=part["duration"]
+                    if item.get("style")!=style:
+                        raise ValueError("Measured caption repair cannot alter caption provenance or style.")
             if not replacements:
                 raise ValueError("QA caption repair contains no replacement cues")
             ids = [str(item.get("id") or "") for item in replacements]
