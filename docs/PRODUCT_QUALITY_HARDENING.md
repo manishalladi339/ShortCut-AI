@@ -215,3 +215,11 @@ only through explicit user decisions, and never fabricate missing speech.
   delete only their own object; ambiguous completion failures retain the object
   rather than risk deleting a published export. Old committed keys remain valid.
   Unreferenced object lifecycle cleanup still needs a safe reconciliation policy.
+
+## Nineteenth implementation batch
+- Local media capability signatures now use a randomly generated 32-byte
+  secret shared via the persistent storage volume. Atomic publication handles
+  concurrent initialization; old media URLs must be refreshed. Internal/hidden
+  paths are rejected even if signed. Existing JWT sessions and projects are
+  unchanged. The development JWT configuration itself is still unsuitable
+  for untrusted/public networks; production requires its own strong secret and S3.

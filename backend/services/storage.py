@@ -6,10 +6,12 @@ from contextlib import contextmanager
 from datetime import timedelta
 import hashlib
 import hmac
+import os
+import secrets
 from urllib.parse import quote, urlencode
 from pathlib import Path
 import shutil
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import Iterator
 
 import boto3
@@ -64,15 +66,42 @@ class StorageBackend(ABC):
         return f"users/{user_id}/uploads/{kind}/{asset_id}.{safe_ext}"
 
 
-def _local_signature(method: str, key: str, expires: int) -> str:
+def _load_local_signing_key(root: Path) -> bytes:
+    """Publish a complete random key atomically on the shared local volume."""
+    path = root / ".shortcut-media-signing-key"
+    try:
+        key = path.read_bytes()
+    except FileNotFoundError:
+        temporary = None
+        try:
+            with NamedTemporaryFile(dir=root, prefix=".signing-", delete=False) as file:
+                temporary = Path(file.name)
+                file.write(secrets.token_bytes(32))
+                file.flush()
+                os.fsync(file.fileno())
+            try:
+                os.link(temporary, path)
+            except FileExistsError:
+                pass  # A different process won initialization.
+            key = path.read_bytes()
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+    if len(key) != 32:
+        raise RuntimeError("Invalid local media signing key; restore the storage configuration.")
+    return key
+
+
+def _local_signature(method: str, key: str, expires: int, *, secret: bytes) -> str:
     # Separate namespace from authentication tokens. The signature covers
     # the exact decoded storage key, intended operation and expiry.
     message = f"shortcut-local-storage-v1\n{method}\n{expires}\n{key}"
-    return hmac.new(settings.JWT_SECRET.encode(), message.encode(), hashlib.sha256).hexdigest()
+    return hmac.new(secret, message.encode(), hashlib.sha256).hexdigest()
 
 
-def valid_local_signature(method: str, key: str, expires: str | None, signature: str | None) -> bool:
-    if method not in {"GET", "PUT"} or not expires or not signature:
+def valid_local_signature(method: str, key: str, expires: str | None, signature: str | None, *, secret: bytes) -> bool:
+    if (method not in {"GET", "PUT"} or not expires or not signature
+            or not key.startswith("users/") or any(part in {".","..",""} or part.startswith(".") for part in key.split("/"))):
         return False
     if not expires.isascii() or not expires.isdecimal() or len(expires) > 12:
         return False
@@ -81,13 +110,13 @@ def valid_local_signature(method: str, key: str, expires: str | None, signature:
     timestamp = int(expires)
     if timestamp <= int(utc_now().timestamp()):
         return False
-    return hmac.compare_digest(signature, _local_signature(method, key, timestamp))
+    return hmac.compare_digest(signature, _local_signature(method, key, timestamp, secret=secret))
 
 
-def _signed_local_url(method: str, key: str, ttl_seconds: int) -> tuple[str, str]:
+def _signed_local_url(method: str, key: str, ttl_seconds: int, *, secret: bytes) -> tuple[str, str]:
     expires_at = utc_now() + timedelta(seconds=ttl_seconds)
     expires = int(expires_at.timestamp())
-    query = urlencode({"expires": expires, "signature": _local_signature(method, key, expires)})
+    query = urlencode({"expires": expires, "signature": _local_signature(method, key, expires, secret=secret)})
     return (f"{settings.APP_PUBLIC_URL.rstrip('/')}/api/v1/_local-storage/{quote(key, safe='/')}?{query}",
             expires_at.isoformat())
 
@@ -97,6 +126,9 @@ class LocalStorage(StorageBackend):
         self.bucket = "shortcut-local"
         self.root = Path(settings.STUB_STORAGE_DIR).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
+
+    def signing_key(self) -> bytes:
+        return _load_local_signing_key(self.root)
 
     def build_key(self, user_id: str, kind: str, asset_id: str, ext: str) -> str:
         return self._build_key(user_id, kind, asset_id, ext)
@@ -112,12 +144,12 @@ class LocalStorage(StorageBackend):
 
     def presign_upload(self, key: str, ttl_seconds: int = 3600) -> tuple[str, dict, str]:
         self.local_path(key).parent.mkdir(parents=True, exist_ok=True)
-        url, expires_at = _signed_local_url("PUT", key, ttl_seconds)
+        url, expires_at = _signed_local_url("PUT", key, ttl_seconds, secret=self.signing_key())
         return url, {"Content-Type": "application/octet-stream"}, expires_at
 
     def presign_download(self, key: str, ttl_seconds: int = 3600) -> str:
         self.local_path(key)
-        return _signed_local_url("GET", key, ttl_seconds)[0]
+        return _signed_local_url("GET", key, ttl_seconds, secret=self.signing_key())[0]
 
     def exists(self, key: str) -> bool:
         return self.local_path(key).is_file()

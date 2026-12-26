@@ -247,10 +247,12 @@ def test_local_storage_capability_is_method_key_and_expiry_bound(monkeypatch):
     from services import storage
     now=datetime(2026,1,1,tzinfo=timezone.utc)
     monkeypatch.setattr(storage,"utc_now",lambda:now)
-    url,_=storage._signed_local_url("GET","users/a/exports/video.mp4",60)
+    secret=b"k"*32
+    url,_=storage._signed_local_url("GET","users/a/exports/video.mp4",60,secret=secret)
     query=parse_qs(urlsplit(url).query)
     expires,signature=query["expires"][0],query["signature"][0]
-    check=storage.valid_local_signature
+    def check(*args):
+        return storage.valid_local_signature(*args,secret=secret)
     assert check("GET","users/a/exports/video.mp4",expires,signature)
     assert not check("PUT","users/a/exports/video.mp4",expires,signature)
     assert not check("GET","users/b/exports/video.mp4",expires,signature)
@@ -258,3 +260,24 @@ def test_local_storage_capability_is_method_key_and_expiry_bound(monkeypatch):
     assert not check("GET","users/a/exports/video.mp4",expires,"")
     monkeypatch.setattr(storage,"utc_now",lambda:now+timedelta(seconds=60))
     assert not check("GET","users/a/exports/video.mp4",expires,signature)
+
+
+def test_local_signing_key_is_random_persistent_and_shared(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from services.storage import _load_local_signing_key, _local_signature, valid_local_signature
+    from services import storage
+    from datetime import timedelta
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        keys=list(pool.map(lambda _: _load_local_signing_key(tmp_path),range(16)))
+    assert len(set(keys))==1 and len(keys[0])==32
+    assert keys[0]==_load_local_signing_key(tmp_path)
+    other=tmp_path/"other"
+    other.mkdir()
+    assert _load_local_signing_key(other)!=keys[0]
+    expiry=int((storage.utc_now()+timedelta(minutes=5)).timestamp())
+    media="users/a/exports/a.mp4"
+    forged=_local_signature("GET",media,expiry,secret=storage.settings.JWT_SECRET.encode())
+    assert not valid_local_signature("GET",media,str(expiry),forged,secret=keys[0])
+    internal="users/../.shortcut-media-signing-key"
+    signed=_local_signature("GET",internal,expiry,secret=keys[0])
+    assert not valid_local_signature("GET",internal,str(expiry),signed,secret=keys[0])

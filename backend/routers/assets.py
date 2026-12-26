@@ -416,7 +416,7 @@ def _local_storage() -> LocalStorage:
 
 def _require_local_signature(method: str, storage_key: str, request: Request) -> None:
     if not valid_local_signature(method, storage_key, request.query_params.get("expires"),
-                                 request.query_params.get("signature")):
+                                 request.query_params.get("signature"), secret=_local_storage().signing_key()):
         raise HTTPException(403, detail="Invalid or expired media URL.")
 
 
