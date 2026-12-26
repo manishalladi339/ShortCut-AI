@@ -571,6 +571,14 @@ async def generate_repurpose_sequences(project,state,body,user_id):
         if not selected:
             raise fail("No distinct highlights met the requested length.")
         sequences=[create_sequence(row,asset,record,index+1,body.reel_count,body) for index,row in enumerate(selected)]
+        # Reject an insufficient chosen music asset before any per-reel copy
+        # or synthesis calls; no paid work to prepare an infeasible batch.
+        if music_asset:
+            available=round(float(music_asset.get("duration_sec") or 0)*1000)
+            source_start=round(body.music_source_start_sec*1000)
+            if any(source_start+round(seq["metadata"]["edited_duration_sec"]*1000)>available
+                   for seq in sequences):
+                raise fail("Selected music is too short to cover every reel. Choose a longer audio asset.")
         enhanced=bool(prefs.voiceover_language or prefs.overlay_request or prefs.original_audio!="preserve" or music_asset)
         if enhanced:
             for seq,row in zip(sequences,selected,strict=True):
