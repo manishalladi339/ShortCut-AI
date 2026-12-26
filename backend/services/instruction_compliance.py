@@ -27,6 +27,16 @@ def inspect_requirements(*, operations, body, ticks_per_second):
     duration = end/ticks_per_second
     if not video or end <= 0:
         issue("intent.empty_timeline","No playable source footage was selected.")
+    if body.required_visual_action:
+        for clip in visual:
+            meta=clip.get("metadata") or {}
+            bounds=meta.get("strict_action_range")
+            if (meta.get("required_visual_action")!=body.required_visual_action or
+                not isinstance(bounds,list) or len(bounds)!=2 or
+                not all(type(x) in (int,float) and math.isfinite(x) for x in bounds) or
+                clip.get("source_start",0)<round(bounds[0]*ticks_per_second) or
+                clip.get("source_start",0)+clip.get("source_duration",0)>round(bounds[1]*ticks_per_second)+1):
+                issue("intent.action_only","Selected footage is not contained in the verified sampled action range.")
     if body.exact_duration and end != round(body.target_duration_sec*ticks_per_second):
         issue("intent.exact_duration","The requested exact duration cannot be achieved with this grounded edit. Try a different duration or allow an approximate edit.")
     elif abs(duration-body.target_duration_sec) > max(2.,body.target_duration_sec*.15):
