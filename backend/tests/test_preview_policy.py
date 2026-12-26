@@ -20,6 +20,7 @@ def test_preview_dimensions_and_approval():
         "id": "draft", "user_id": "owner", "project_id": "p",
         "sequence_id": "s", "project_state_version": 7,
         "preset": PREVIEW_PRESET, "status": "completed",
+        "qa_status": {"$ne": "failed"},
     }
 
 

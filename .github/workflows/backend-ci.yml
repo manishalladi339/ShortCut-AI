@@ -7,7 +7,7 @@ on:
       - "docker-compose.yml"
       - ".github/workflows/backend-ci.yml"
   push:
-    branches: [main]
+    branches: [main, "feature/india-first-local-beta"]
     paths:
       - "backend/**"
       - "docker-compose.yml"

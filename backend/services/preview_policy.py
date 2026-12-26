@@ -30,4 +30,5 @@ def preview_approval_query(plan: RenderPlan, user_id: str, preview_id: str | Non
         "project_state_version": plan.project_state_version,
         "preset": PREVIEW_PRESET,
         "status": "completed",
+        "qa_status": {"$ne": "failed"},
     }

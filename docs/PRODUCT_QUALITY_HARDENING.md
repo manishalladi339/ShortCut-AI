@@ -1,0 +1,31 @@
+# Product quality hardening — first implementation batch
+
+This is incremental engineering work, not production certification. Never mark
+the product 100% complete from mocked or synthetic tests.
+
+## This batch
+- Standard and repurpose plans share measured-speech cut protection and subtitle
+  text verification. Partial outer words are excluded; internal gaps that
+  intersect measured speech are restored. Coarse segments cannot be arbitrarily
+  cut. Original-language caption coverage is checked before translation.
+- Each repurposed highlight compacts verified silence, maps captions onto the
+  actual edited timeline, and can reframe its retained parts.
+- Failed QA previews cannot approve clean exports; a failed final render QA
+  cannot publish a new clean file. Diagnostic previews remain available for
+  review. Legacy preview records without QA are not retroactively certified.
+- Backend CI also runs on direct changes to the local-beta branch.
+
+## Remaining launch gates
+- Full regression execution, real retained-audio transcription comparison, ASR
+  accuracy across accents, native-script layout and multilingual translation.
+- Color fidelity on real HLG/PQ/SDR/mixed media, including transitions,
+  single-pass render quality, Dolby Vision handling, and iPhone playback.
+- Content-aware visual/audio story planning, recipe/action continuity, continuous
+  reframing, creative quality ranking, independent intent compliance.
+- Durable conversational history, native voice, safe scoped revisions,
+  native upload/resume and Photos/share, local SDK58 capture patch integration.
+- Private storage, iOS release-build protection, resource/cost benchmarks,
+  account recovery, commercial export entitlement and creator beta acceptance.
+
+Quality gates should report measured evidence, allow intentional exceptions
+only through explicit user decisions, and never fabricate missing speech.

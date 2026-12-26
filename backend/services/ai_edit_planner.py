@@ -21,7 +21,7 @@ from services.creator_memory import (
     get_creator_memory,
 )
 from services.dead_air import compact_source_ranges
-from services.speech_captions import source_caption_cues
+from services.speech_quality import protect_speech_ranges, verified_source_cues, SpeechQualityError
 from services.embeddings import get_embedding_provider
 from services.highlight_scoring import (
     combine_scores,
@@ -475,6 +475,17 @@ async def build_plan(
             ]
             dead_air_removed = 0.0
 
+        if not visual_only:
+            source_segments = protect_speech_ranges(record, source_segments)
+            if not source_segments:
+                raise HTTPException(422, detail={"error": {
+                    "code": "planner.unsafe_speech_cut",
+                    "message": "A selected passage cannot be cut safely with the available speech timing. Try a longer edit.",
+                }})
+            # Recompute the actual internal silence removed after restoring
+            # any gaps that intersect measured speech.
+            dead_air_removed = max(0.0, source_segments[-1]["end"] - source_segments[0]["start"]
+                - sum(part["end"] - part["start"] for part in source_segments))
         candidate["source_segments"] = source_segments
         candidate["dead_air_removed_sec"] = dead_air_removed
         if dead_air_removed > 0:
@@ -771,11 +782,17 @@ async def build_plan(
                 )
 
         if body.include_captions and not visual_only:
-            for cue in source_caption_cues(
-                record=record, source_ranges=source_segments,
-                timeline_start=candidate_timeline_start,
-                ticks_per_second=ticks_per_second,
-            ):
+            try:
+                measured_cues = verified_source_cues(
+                    record=record, source_ranges=source_segments,
+                    timeline_start=candidate_timeline_start,
+                    ticks_per_second=ticks_per_second,
+                )
+            except SpeechQualityError as exc:
+                raise HTTPException(422, detail={"error": {
+                    "code": "planner.caption_coverage", "message": str(exc),
+                }}) from exc
+            for cue in measured_cues:
                 operations.append({
                     "operation": "add_caption",
                     "payload": {

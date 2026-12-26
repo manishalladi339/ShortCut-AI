@@ -118,7 +118,7 @@ async def create_export(
         if not approved or not approved.get("storage_key"):
             raise HTTPException(status_code=409, detail={"error": {
                 "code": "render.preview_required",
-                "message": "Review and approve a completed preview of this exact edit before exporting.",
+                "message": "Review and approve a completed preview of this exact edit that has no failed quality checks before exporting.",
             }})
         # Development/staging beta exports are free. Never release unpaid clean
         # exports in production until server-side purchase entitlements exist.

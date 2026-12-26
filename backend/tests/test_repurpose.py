@@ -75,3 +75,21 @@ def test_reel_count_above_beta_limit_rejected(count):
         apply_brief(CreateAIEditPlanRequest(), json.dumps({"objective": "Separate reels", "reel_count": count}))
     assert error.value.status_code == 422
     assert error.value.detail["error"]["code"] == "repurpose.reel_limit"
+
+
+
+def test_repurpose_uses_shared_speech_captions_and_silence_removal():
+    row = {"start":0,"end":12,"hook":"First point.","text":"First point. Second point.",
+           "editorial_score":80,"segments":[{"start":0,"end":3,"text":"First point."},
+                                            {"start":8,"end":12,"text":"Second point."}]}
+    record = {"id":"analysis","segments":row["segments"],"silences":[{"start":3,"end":8}],
+              "words":[{"start":0,"end":1,"text":"First"},{"start":1,"end":2,"text":"point."},
+                       {"start":8,"end":9,"text":"Second"},{"start":9,"end":10,"text":"point."}]}
+    seq = create_sequence(row,{"id":"asset","width":1920,"height":1080},record,1,2,
+                          CreateAIEditPlanRequest(smart_reframe=False))
+    clips = seq["tracks"][0]["clips"]
+    assert len(clips) == 2
+    assert clips[1]["timeline_start"] == clips[0]["duration"]
+    assert sum(c["duration"] for c in clips) < 12000
+    assert " ".join(c["text"] for c in seq["captions"]) == "First point. Second point."
+    assert seq["captions"][1]["start"] < 8000

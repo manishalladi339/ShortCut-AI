@@ -26,6 +26,8 @@ from services.analysis_cache import analysis_signature
 from services.ai_meter import reserve_call, record_response
 from services.highlight_scoring import heuristic_highlight_score
 from services.reframing import build_reframe_suggestion
+from services.dead_air import compact_source_ranges
+from services.speech_quality import protect_speech_ranges, verified_source_cues, SpeechQualityError
 from services.output_languages import LANGUAGES, localized_copy, translated_caption
 from services.reference_style import load_reference_style, apply_reference_style
 
@@ -208,31 +210,44 @@ def select_distinct(candidates, scores, count):
 
 def create_sequence(row, asset, record, index, requested_count, body):
     sid=str(uuid.uuid4())
-    start,end=round(row["start"]*1000),round(row["end"]*1000)
-    duration=end-start
-    transform=None
-    if body.smart_reframe:
-        suggestion=build_reframe_suggestion(record=record,start=row["start"],end=row["end"],
-            source_width=asset.get("width"),source_height=asset.get("height"),target_width=1080,target_height=1920)
-        if suggestion:
-            transform=suggestion["transform"]
-    clip=Clip(id=str(uuid.uuid4()),asset_id=asset["id"],timeline_start=0,duration=duration,
-        source_start=start,source_duration=duration,**({"transform":transform} if transform else {}),
-        metadata={"repurpose":True,"source_intelligence_id":record["id"],"speech_source":True})
+    # Shared editing rules, not just extraction. All timings remain grounded
+    # in the source analysis reused across the batch.
+    analysis = {**record, "segments": record.get("segments") or row["segments"]}
+    parts = [{"start": row["start"], "end": row["end"]}]
+    if body.remove_dead_air:
+        parts, _ = compact_source_ranges(start=row["start"], end=row["end"],
+            silences=record.get("silences") or [], min_dead_air_sec=body.dead_air_min_sec)
+    parts = protect_speech_ranges(analysis, parts)
+    if not parts:
+        raise fail("A highlight could not be cut at a safe speech boundary. Try longer reels.")
+    clips = []
+    cursor = 0
+    for part in parts:
+        start = round(part["start"]*1000)
+        duration = max(1, round((part["end"]-part["start"])*1000))
+        transform = None
+        if body.smart_reframe:
+            suggestion = build_reframe_suggestion(record=record,start=part["start"],end=part["end"],
+                source_width=asset.get("width"),source_height=asset.get("height"),target_width=1080,target_height=1920)
+            if suggestion:
+                transform = suggestion["transform"]
+        clips.append(Clip(id=str(uuid.uuid4()),asset_id=asset["id"],timeline_start=cursor,
+            duration=duration,source_start=start,source_duration=duration,
+            **({"transform":transform} if transform else {}),
+            metadata={"repurpose":True,"source_intelligence_id":record["id"],"speech_source":True}))
+        cursor += duration
     cues=[]
     if body.include_captions:
-        for segment in row["segments"]:
-            a,b=max(0,round(segment["start"]*1000)-start),min(duration,round(segment["end"]*1000)-start)
-            text=segment["text"].strip()
-            if b>a and text:
-                # Never invent sub-segment word timing. Long captions are
-                # retained as bounded source segment cues for later QA.
-                if len(text)>500:
-                    raise fail("A source caption is too long; use a timestamped speech provider or shorter footage.")
-                cues.append(CaptionCue(id=str(uuid.uuid4()),start=a,duration=b-a,text=text,
-                    style={"source":"transcript","original_text":text,"timing_quality":record.get("timing_quality","unknown"),
-                           "preset":"social"}))
-    tracks=[Track(id=str(uuid.uuid4()),kind="video",name="Video 1",clips=[clip]),
+        try:
+            measured = verified_source_cues(record=analysis,source_ranges=parts,
+                timeline_start=0,ticks_per_second=1000)
+        except SpeechQualityError as exc:
+            raise fail(str(exc)) from exc
+        for cue in measured:
+            cues.append(CaptionCue(id=str(uuid.uuid4()),start=cue["start"],duration=cue["duration"],
+                text=cue["text"],style={"source":"transcript","original_text":cue["text"],
+                "timing_quality":cue["timing_quality"],"preset":"social"}))
+    tracks=[Track(id=str(uuid.uuid4()),kind="video",name="Video 1",clips=clips),
             Track(id=str(uuid.uuid4()),kind="overlay",name="Overlays"),
             Track(id=str(uuid.uuid4()),kind="audio",name="Audio 1"),
             Track(id=str(uuid.uuid4()),kind="caption",name="Captions")]
@@ -240,7 +255,7 @@ def create_sequence(row, asset, record, index, requested_count, body):
         metadata={"repurpose":True,"rank":index,"requested_count":requested_count,
                   "hook":row["hook"][:500],"editorial_score":row["editorial_score"],
                   "source_start_sec":row["start"],"source_end_sec":row["end"],
-                  "source_asset_id":asset["id"]}).model_dump(mode="json")
+                  "source_asset_id":asset["id"],"edited_duration_sec":cursor/1000}).model_dump(mode="json")
 
 
 async def translate_sequences(sequences,body,user_id,project_id):

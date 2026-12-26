@@ -173,6 +173,8 @@ async def process_one() -> bool:
                 plan,
                 audio_mastering=audio_mastering,
             )
+            if not is_preview and qa_report.get("status") == "failed":
+                raise RuntimeError("Final export failed quality checks; review and repair the draft before exporting.")
             await _progress(job, 90)
 
             if not await job_service.lease_active(

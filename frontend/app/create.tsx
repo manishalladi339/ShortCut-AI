@@ -297,7 +297,7 @@ export default function CreateVideo() {
         {reels.map(seq=>{const a=state?findArtifact(artifacts,state,seq.id):null;return <Pressable key={seq.id} disabled={busy} accessibilityRole="radio" accessibilityState={{checked:seq.id===currentSequenceId}} onPress={()=>void selectReel(seq.id)} style={{padding:12,borderRadius:10,backgroundColor:colors.bg,gap:4}}>
           <Text style={{color:colors.textHigh,fontWeight:"600"}}>{seq.id===currentSequenceId?"●":"○"} {t("repurposeReel")} {seq.metadata?.rank} {a?.download_url?"✓":a?.preview_url?"▶":""}</Text>
           <Text style={{color:colors.textMedium}} numberOfLines={3}>{seq.metadata?.hook}</Text>
-          <Text style={{color:colors.textLow}}>{Math.round((seq.metadata?.source_end_sec??0)-(seq.metadata?.source_start_sec??0))}s · {t("repurposeScore")} {seq.metadata?.editorial_score??0}/100</Text>
+          <Text style={{color:colors.textLow}}>{Math.round(seq.metadata?.edited_duration_sec??((seq.metadata?.source_end_sec??0)-(seq.metadata?.source_start_sec??0)))}s · {t("repurposeScore")} {seq.metadata?.editorial_score??0}/100</Text>
         </Pressable>;})}
         <Button label={t("repurposePreviewAll")} variant="secondary" disabled={busy} onPress={()=>void renderAllPreviews()}/>
         {batchProgress&&<Text style={{color:colors.textMedium}}>{batchProgress}</Text>}
@@ -309,7 +309,7 @@ export default function CreateVideo() {
         <View style={{height:360,backgroundColor:"#000",borderRadius:16,overflow:"hidden"}}>
           <VideoPreview url={url} protectedPreview={isPreview} />
         </View>
-        {isPreview?<><Text style={{color:colors.textMedium}}>{t("previewHelp")}</Text><Button testID="approve-final-export" label={t("approveExport")} disabled={busy} onPress={()=>void approveExport()}/></>:<Button label={t("watch")} disabled={busy} onPress={()=>void Linking.openURL(url).catch(()=>Alert.alert(t("retry")))}/>}
+        {isPreview?<><Text style={{color:colors.textMedium}}>{t("previewHelp")}</Text><Button testID="approve-final-export" label={t("approveExport")} disabled={busy||result?.qa_status==="failed"} onPress={()=>void approveExport()}/></>:<Button label={t("watch")} disabled={busy} onPress={()=>void Linking.openURL(url).catch(()=>Alert.alert(t("retry")))}/>}
         {result?.qa_status==="failed"&&<Text style={{color:colors.danger}}>{t("retry")} (quality check failed)</Text>}
       </>}
       {hasEdit&&<>
