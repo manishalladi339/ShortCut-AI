@@ -108,6 +108,7 @@ export interface CreateAIEditPlanPayload {
   target_duration_sec?: number;
   exact_duration?: boolean;
   preserve_all_source?: boolean;
+  required_visual_action?: string;
   duration_explicit?: boolean;
   exact_cut_count?: number | null;
   max_clips?: number;
