@@ -61,3 +61,25 @@ def test_preview_artifact_never_has_a_download_url(monkeypatch):
     final = render._export_out({**doc, "preset": "vertical_1080p"})
     assert final.preview_url is None
     assert final.download_url.endswith("?ttl=3600")
+
+
+
+def test_preview_scales_static_and_motion_positions_without_mutating_final():
+    from models.render_plan import RenderClip
+    plan = make_plan()
+    transform = {"scale": 3.2, "position_x": 270, "position_y": -192,
+                 "keyframes": [{"at": 0, "scale": 3.2, "position_x": 270, "position_y": -192},
+                               {"at": 1, "scale": 3.2, "position_x": -270, "position_y": 192}]}
+    clip = RenderClip(clip_id="c", track_id="t", track_kind="video", track_index=0,
+                      asset_id="a", source_storage_key="a.mp4", timeline_start=0,
+                      duration=1000, source_start=0, source_duration=1000,
+                      playback_rate=1, volume=1, metadata={"_transform": transform})
+    plan = plan.model_copy(update={"clips": [clip]})
+    draft = preview_plan(plan)
+    t = draft.clips[0].metadata["_transform"]
+    assert t["position_x"] == 120
+    assert abs(t["position_y"] + 85.2) < 1e-6
+    assert t["keyframes"][1]["position_x"] == -120
+    assert t["scale"] == 3.2
+    assert plan.clips[0].metadata["_transform"] == transform
+    assert transform["keyframes"][0]["position_x"] == 270

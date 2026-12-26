@@ -1,11 +1,13 @@
 """Evidence-gated subject-aware reframing.
 
-This module never performs identity recognition or cross-frame face tracking.
-It uses only frame-local visual evidence from persisted media intelligence.
+This module uses frame-local evidence and bounded interpolation between
+reliable samples. It never performs identity recognition or claims continuous
+tracking in unsampled frames.
 """
 from __future__ import annotations
 
 from typing import Any
+import math
 
 
 def _subject_center(box: dict) -> tuple[float, float]:
@@ -151,6 +153,92 @@ def calculate_reframe_transform(
     }
 
 
+def _motion_suggestion(observations, *, start, end, source_width, source_height,
+                       target_width, target_height):
+    """Use a constant cover scale and interpolate safe crop positions.
+
+    Only densely sampled, unambiguous single-subject shots qualify. No
+    identity matching is inferred from labels. A wide group or uncertain
+    motion falls back to contain framing, not an aggressive static crop.
+    """
+    samples = []
+    span = end - start
+    if len(observations) < 3 or span <= 0:
+        return None
+    contain = min(target_width / source_width, target_height / source_height)
+    bw, bh = source_width * contain, source_height * contain
+    scale = max(target_width / bw, target_height / bh)
+    if scale > 10:
+        return None
+    fw, fh = bw * scale, bh * scale
+    for observation in sorted(observations, key=lambda item: float(item["time"])):
+        chosen = _choose_subject(observation)
+        if not chosen or chosen[1] != "single_visible_subject" or chosen[2] < .65:
+            return None
+        subject, _, confidence = chosen
+        box = subject["box"]
+        x, y, w, h = (float(box[k]) for k in ("x", "y", "width", "height"))
+        if not all(math.isfinite(v) for v in (x, y, w, h)) or min(w, h) <= 0:
+            return None
+        if x < 0 or y < 0 or x+w > 1.0001 or y+h > 1.0001:
+            return None
+        # At least a small framing margin around the measured subject.
+        if w * fw > .94 * target_width or h * fh > .96 * target_height:
+            return None
+        time = float(observation["time"])
+        left = max(target_width-fw, min(0., target_width/2-(x+w/2)*fw))
+        top = max(target_height-fh, min(0., target_height*.46-(y+h/2)*fh))
+        # Clamp to the interval that keeps the complete box on screen.
+        left = max(-x*fw, min(target_width-(x+w)*fw, left))
+        top = max(-y*fh, min(target_height-(y+h)*fh, top))
+        samples.append((time, left-(target_width-fw)/2, top-(target_height-fh)/2,
+                        confidence, box, observation))
+    max_gap = 2.5
+    if samples[0][0]-start > max_gap/2 or end-samples[-1][0] > max_gap/2:
+        return None
+    for a,b in zip(samples,samples[1:]):
+        dt = b[0]-a[0]
+        if dt <= 0 or dt > max_gap or abs(b[1]-a[1]) > target_width*.65*dt:
+            return None
+    # At most eight canonical keyframes, with endpoints explicitly defined.
+    # Preserve every actual observation or decline motion rather than discard
+    # evidence to fit the schema.
+    keyframes = []
+    def append(time, row):
+        progress = round((time-start)/span, 8)
+        keyframes.append({"at": progress, "scale": round(scale, 6),
+                          "position_x": round(row[1], 3),
+                          "position_y": round(row[2], 3), "easing": "linear"})
+    if samples[0][0] > start:
+        append(start, samples[0])
+    for row in samples:
+        append(row[0], row)
+    if samples[-1][0] < end:
+        append(end, samples[-1])
+    if len(keyframes) > 8 or len({k["at"] for k in keyframes}) != len(keyframes):
+        return None
+    # No visible pan needed: use the safe crop, with no extra zoom.
+    moving = max(k["position_x"] for k in keyframes)-min(k["position_x"] for k in keyframes) >= target_width*.035 or max(k["position_y"] for k in keyframes)-min(k["position_y"] for k in keyframes) >= target_height*.035
+    first = keyframes[0]
+    transform = {k:first[k] for k in ("scale","position_x","position_y")}
+    transform.update(rotation_deg=0., opacity=1.)
+    if moving:
+        transform["keyframes"] = keyframes
+    else:
+        # Retain the precise sample path if positions vary even slightly;
+        # the threshold is for the strategy label, not for dropping evidence.
+        if any(k["position_x"] != first["position_x"] or k["position_y"] != first["position_y"] for k in keyframes):
+            transform["keyframes"] = keyframes
+    anchor = min(samples, key=lambda row: abs(row[0]-(start+end)/2))
+    return {"transform": transform,
+            "strategy": "sampled_subject_motion" if moving else "sampled_safe_crop",
+            "confidence": min(row[3] for row in samples),
+            "observation_index": anchor[5].get("index"), "observation_time": anchor[0],
+            "subject_label": "visible_subject", "subject_box": dict(anchor[4]),
+            "people_count": 1, "identity_claimed": False,
+            "motion_observation_count": len(samples)}
+
+
 def build_reframe_suggestion(
     *,
     record: dict,
@@ -168,11 +256,14 @@ def build_reframe_suggestion(
     observations = [
         item
         for item in (record.get("visual_observations") or [])
-        if start <= float(item.get("time") or -1.0) <= end
-        and item.get("subjects")
+        if item.get("time") is not None and start <= float(item["time"]) <= end
     ]
     if not observations:
         return None
+    if len(observations) > 1:
+        return _motion_suggestion(observations, start=start, end=end,
+                                  source_width=source_width, source_height=source_height,
+                                  target_width=target_width, target_height=target_height)
 
     observation = min(
         observations,

@@ -60,3 +60,11 @@ only through explicit user decisions, and never fabricate missing speech.
   this threshold against human-reviewed source footage before beta.
 - Reject unsupported procedural multi-reel requests instead of silently using
   a speech-only mode.
+
+## Fifth implementation batch
+- Preview plans scale canonical pixel offsets and motion keyframes to the
+  reduced canvas without changing the full-resolution timeline.
+- Reframing interpolates bounded motion between reliable sampled single-
+  subject observations. Sparse/ambiguous motion falls back to contain framing;
+  this is not dense tracking. Recompute on each retained clip after cuts.
+- QA cannot heuristically retime captions with measured speech provenance.

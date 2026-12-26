@@ -538,6 +538,15 @@ async def build_plan(
         candidate_timeline_start = timeline_cursor
         part_count = len(source_segments)
         for part_index, source_segment in enumerate(source_segments):
+            # Motion keyframes belong to the individual retained clip, not
+            # the pre-compaction source window. Recompute for each part.
+            if body.smart_reframe:
+                reframe = build_reframe_suggestion(
+                    record=record, start=float(source_segment["start"]),
+                    end=float(source_segment["end"]), source_width=asset.get("width"),
+                    source_height=asset.get("height"), target_width=int(sequence["width"]),
+                    target_height=int(sequence["height"]),
+                )
             source_start = round(
                 float(source_segment["start"]) * ticks_per_second
             )

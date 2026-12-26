@@ -180,3 +180,14 @@ def test_qa_fix_planner_rejects_report_without_supported_safe_fixes():
         assert "no currently supported safe QA fixes" in str(exc)
     else:
         raise AssertionError("unsupported QA findings should not create a proposal")
+
+
+
+def test_qa_does_not_invent_new_timing_for_measured_transcript():
+    import pytest
+    state = _state()
+    for cue in state["sequences"][0]["captions"]:
+        cue["style"]["timing_quality"] = "provider_word_timestamps"
+    with pytest.raises(ValueError, match="no currently supported safe QA fixes"):
+        build_qa_fix_proposal(project_id="project-1", user_id="user-1",
+                              state=state, export_doc=_export())
