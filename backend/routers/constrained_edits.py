@@ -5,6 +5,8 @@ import copy
 import hashlib
 import json
 import uuid
+from datetime import timedelta
+from pymongo.errors import DuplicateKeyError
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -67,6 +69,33 @@ async def create_constrained_edit(
         sort=[("created_at",-1)])
     if existing:
         return ConstrainedEditProposalOut(**existing)
+    # Database-backed single-flight, across API workers. Fence release with
+    # a random token. Expired leases can be reclaimed after a process dies.
+    db=get_db()
+    lock_key="edit:"+hashlib.sha256(json.dumps([user["id"],project_id,
+        state["active_sequence_id"],state["version"],signature],separators=(",",":")).encode()).hexdigest()
+    token=uuid.uuid4().hex
+    now=utc_now()
+    try:
+        await db.ai_analysis_locks.update_one(
+            {"_id":lock_key,"expires_at":{"$lte":now}},
+            {"$set":{"token":token,"user_id":user["id"],"project_id":project_id,
+                     "expires_at":now+timedelta(minutes=20)}},upsert=True)
+    except DuplicateKeyError:
+        existing=await db.ai_constrained_edit_proposals.find_one(pending_selector,{"_id":0})
+        if existing:
+            return ConstrainedEditProposalOut(**existing)
+        raise _error("edit.in_progress","This change is already being prepared. Reopen the reel to review it.",409)
+    try:
+        existing=await db.ai_constrained_edit_proposals.find_one(pending_selector,{"_id":0})
+        if existing:
+            return ConstrainedEditProposalOut(**existing)
+        return await _prepare_locked_edit(project_id,body,user,state,signature,lock_key,token)
+    finally:
+        await db.ai_analysis_locks.delete_one({"_id":lock_key,"token":token})
+
+
+async def _prepare_locked_edit(project_id,body,user,state,signature,lock_key,token):
     instruction = body.instruction
     localized_interpretation = None
     try:
@@ -159,6 +188,13 @@ async def create_constrained_edit(
         "applied_operation_ids": [],
         "skipped_operation_ids": [],
     }
+    # Reject stale in-flight results instead of displaying an unusable proposal.
+    current=await _get_or_create_state(project_id,user["id"])
+    if current["version"]!=state["version"]:
+        raise _error("project_state.version_conflict","The reel changed while the request was prepared. Try again on the current edit.",409)
+    if not await get_db().ai_analysis_locks.find_one({"_id":lock_key,"token":token,
+            "expires_at":{"$gt":utc_now()}},{"_id":1}):
+        raise _error("edit.lease_expired","The edit preparation expired. Reopen the project before trying again.",409)
     await get_db().ai_constrained_edit_proposals.insert_one(copy.deepcopy(proposal))
     return ConstrainedEditProposalOut(**proposal)
 
