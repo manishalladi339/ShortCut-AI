@@ -15,6 +15,7 @@ services:
       context: ./backend
       args:
         INSTALL_NARRATION_ALIGNMENT: ${INSTALL_NARRATION_ALIGNMENT:-false}
+        INSTALL_VOICE_ISOLATION: ${INSTALL_VOICE_ISOLATION:-false}
     restart: unless-stopped
     environment: &backend-env
       MONGO_URL: mongodb://mongo:27017
@@ -50,6 +51,7 @@ services:
       HF_HOME: /data/model-cache
       VOICE_ISOLATION_ENABLED: ${VOICE_ISOLATION_ENABLED:-false}
       VOICE_ISOLATION_MODEL_REPO: ${VOICE_ISOLATION_MODEL_REPO:-/data/model-cache/demucs}
+      VOICE_ISOLATION_MODEL_SHA256: ${VOICE_ISOLATION_MODEL_SHA256:-}
       VOICE_ISOLATION_TIMEOUT_SEC: ${VOICE_ISOLATION_TIMEOUT_SEC:-120}
       VOICEOVER_ENABLED: ${VOICEOVER_ENABLED:-false}
       VOICEOVER_MODEL: ${VOICEOVER_MODEL:-gpt-realtime-2.1-mini}
@@ -80,6 +82,8 @@ services:
   render-worker:
     build:
       context: ./backend
+      args:
+        INSTALL_VOICE_ISOLATION: ${INSTALL_VOICE_ISOLATION:-false}
     restart: unless-stopped
     command: ["python", "-m", "workers.render_worker"]
     environment: *backend-env
