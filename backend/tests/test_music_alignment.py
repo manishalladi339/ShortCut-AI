@@ -1,3 +1,4 @@
+import asyncio
 import pytest
 
 from services.music_alignment import optimize_music_start, align_music
@@ -27,13 +28,12 @@ def test_weak_or_unavailable_rhythm_preserves_offset():
     assert report["status"]=="weak_cut_alignment"
 
 
-@pytest.mark.asyncio
-async def test_alignment_keeps_video_operations_unchanged():
+def test_alignment_keeps_video_operations_unchanged():
     ops=[{"operation":"add_clip","payload":{"timeline_start":t,"duration":1000}}
          for t in (0,1200,2200,3200)]
     before=repr(ops)
-    tick,report=await align_music({"duration_sec":8},ops,start_tick=0,duration_ticks=5000,
-                                  ticks_per_second=1000,onsets=[.5*i for i in range(1,17)])
+    tick,report=asyncio.run(align_music({"duration_sec":8},ops,start_tick=0,duration_ticks=5000,
+                                  ticks_per_second=1000,onsets=[.5*i for i in range(1,17)]))
     assert tick==300
     assert repr(ops)==before
     assert report["matched_cuts"]==3
