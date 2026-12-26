@@ -31,7 +31,10 @@ test("email user chooses language and creates a real no-credit video", async ({ 
   await expect(page.getByText("2. red.mp4")).toBeVisible();
   await page.getByTestId("create-basic-button").click();
   const video = page.getByTestId("rendered-video");
-  await expect(video).toBeVisible({timeout:150_000});
+  await expect(video.or(page.getByTestId("create-error"))).toBeVisible({timeout:150_000});
+  const createError=page.getByTestId("create-error");
+  if(await createError.isVisible())throw new Error("Creation failed: "+await createError.innerText());
+  await expect(video).toBeVisible();
   await expect(page.getByTestId("approve-final-export")).toBeVisible();
   await expect(video).toHaveAttribute("controlslist", /nodownload/);
   const url = await video.getAttribute("src");

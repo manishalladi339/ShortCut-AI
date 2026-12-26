@@ -241,3 +241,13 @@ only through explicit user decisions, and never fabricate missing speech.
   responses reject duplicate fields, unknown fields and malformed IDs.
 - Added regression scenarios for budget, chronology, source validity, alternate
   endings and ambiguous model responses. No paid provider calls required.
+
+## Twenty-second implementation batch (browser-smoke blocker)
+- Investigated failed browser workflow 51914251908. Its media-worker logs show
+  showwavespic could not bind an audio input for valid silent MP4 fixtures.
+- Derivative generation now uses actual probed stream metadata, skips waveform
+  for no-audio video, explicitly maps the audio input when present, and handles
+  short thumbnail seeks. Mislabelled files lacking a required stream fail.
+- Added real generated-media tests and made browser smoke report creation
+  errors directly instead of timing out waiting for a player. Browser test
+  footage is unchanged; the complete flow must be rerun before qualification.

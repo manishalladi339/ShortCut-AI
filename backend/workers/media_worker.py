@@ -148,6 +148,7 @@ async def process_one() -> bool:
                 source_path=local_path,
                 asset=asset,
                 storage=get_storage(),
+                metadata=metadata,
             )
 
         await _progress(job, 80)

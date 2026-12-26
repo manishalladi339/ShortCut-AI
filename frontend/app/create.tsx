@@ -386,7 +386,7 @@ export default function CreateVideo() {
         {batchProgress&&<Text style={{color:colors.textMedium}}>{batchProgress}</Text>}
       </View>}
       {phase&&<View style={{gap:10,alignItems:"center",padding:18}}><ActivityIndicator color={colors.aiAccent}/><Text style={{color:colors.textHigh}}>{t(phase)}{phase==="upload"&&uploadProgress!==null?" · "+Math.round(uploadProgress*100)+"%":""}</Text></View>}
-      {error!==""&&<View style={{padding:14,borderRadius:12,backgroundColor:colors.surface1,gap:6}}><Text style={{color:colors.danger}}>{t("retry")}</Text><Text selectable style={{color:colors.textMedium,fontSize:12}}>{error}</Text></View>}
+      {error!==""&&<View testID="create-error" style={{padding:14,borderRadius:12,backgroundColor:colors.surface1,gap:6}}><Text style={{color:colors.danger}}>{t("retry")}</Text><Text selectable style={{color:colors.textMedium,fontSize:12}}>{error}</Text></View>}
       {hasEdit&&!url&&!busy&&<Button label={t("preview")} onPress={()=>create("render")}/>}
       {url&&<>
         <View style={{height:360,backgroundColor:"#000",borderRadius:16,overflow:"hidden"}}>
