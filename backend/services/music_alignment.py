@@ -88,7 +88,7 @@ def scan_onsets(asset, start, duration):
         return []
 
 
-async def align_music(asset,operations,*,start_tick,duration_ticks,ticks_per_second,onsets=None):
+async def align_music(asset,operations,*,start_tick,duration_ticks,ticks_per_second,onsets=None,retime_visuals=False):
     start=start_tick/ticks_per_second
     duration=duration_ticks/ticks_per_second
     if onsets is None:
@@ -100,6 +100,22 @@ async def align_music(asset,operations,*,start_tick,duration_ticks,ticks_per_sec
     tick=round(chosen*ticks_per_second)
     if tick+duration_ticks>round(float(asset.get("duration_sec") or 0)*ticks_per_second):
         return start_tick,{**report,"status":"source_range_unavailable","selected_start_sec":start}
+    if retime_visuals:
+        retime=retime_visual_cuts(operations,onsets,music_start_tick=tick,
+                                 duration_ticks=duration_ticks,ticks_per_second=ticks_per_second)
+        report["visual_retiming"]=retime
+        if retime["status"]=="retimed_visual_cuts":
+            measured=sorted(set(float(t) for t in onsets if math.isfinite(t)))
+            cuts=[op["payload"]["timeline_start"]/ticks_per_second for op in operations
+                  if op["operation"]=="add_clip" and op["payload"]["timeline_start"]>0]
+            errors=[]
+            for cut in cuts:
+                pos=tick/ticks_per_second+cut
+                i=bisect_left(measured,pos)
+                errors.append(min((abs(measured[j]-pos) for j in (i-1,i) if 0<=j<len(measured)),default=10.))
+            report.update(status="measured_onset_alignment",matched_cuts=sum(e<=TOLERANCE_SEC for e in errors),
+                          total_cuts=len(cuts),tolerance_sec=TOLERANCE_SEC,
+                          mean_capped_error_sec=round(sum(min(e,.25) for e in errors)/max(1,len(errors)),4))
     return tick,report
 
 
