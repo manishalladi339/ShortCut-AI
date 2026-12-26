@@ -281,3 +281,41 @@ def test_explicit_no_music_clears_selected_asset_and_unselected_music_clarifies(
         apply_brief(CreateAIEditPlanRequest(), json.dumps({"objective": "Add music",
                                                           "use_selected_music": True}))
     assert error.value.detail["error"]["code"] == "ai.clarification_required"
+
+
+def test_batch_word_captions_preserve_timestamps_and_skip_same_language_copy(monkeypatch):
+    import asyncio
+    from services import repurpose
+    row={"start":0,"end":20,"hook":"Add salt.","text":"Add salt. Stir slowly.",
+         "editorial_score":90,"segments":[{"start":0,"end":20,"text":"Add salt. Stir slowly."}]}
+    record={"id":"analysis","language":"en","segments":row["segments"],
+            "words":[{"start":1,"end":1.3,"text":"Add"},{"start":1.5,"end":2,"text":"salt."},
+                     {"start":12,"end":12.4,"text":"Stir"},{"start":13,"end":13.7,"text":"slowly."}]}
+    body=CreateAIEditPlanRequest(reel_count=2,target_duration_sec=20,remove_dead_air=False,
+        smart_reframe=False,output_languages={"caption_granularity":"word","caption_language":"en"})
+    assert repurpose.eligible_reel_windows([row],record,body)==[row]
+    seq=create_sequence(row,{"id":"source"},record,1,2,body)
+    assert [c["text"] for c in seq["captions"]]==["Add","salt.","Stir","slowly."]
+    assert [c["start"] for c in seq["captions"]]==[1000,1500,12000,13000]
+    assert all(c["style"]["caption_granularity"]=="word" and c["style"]["original_language"]=="en" for c in seq["captions"])
+    async def unexpected(**kwargs):
+        pytest.fail("Same-language measured words must not trigger translation.")
+    monkeypatch.setattr(repurpose,"localized_copy",unexpected)
+    asyncio.run(repurpose.translate_sequences([seq],body,"u","p"))
+
+
+def test_batch_word_captions_reject_missing_overlapping_or_translated_timing():
+    from fastapi import HTTPException
+    from services.repurpose import eligible_reel_windows
+    row={"start":0,"end":20,"hook":"Add salt.","text":"Add salt.",
+         "editorial_score":90,"segments":[{"start":0,"end":20,"text":"Add salt."}]}
+    body=CreateAIEditPlanRequest(reel_count=2,target_duration_sec=20,remove_dead_air=False,
+        smart_reframe=False,output_languages={"caption_granularity":"word"})
+    record={"id":"analysis","language":"en","segments":row["segments"]}
+    assert eligible_reel_windows([row],record,body)==[]
+    record["words"]=[{"start":1,"end":2,"text":"Add"},{"start":1.9,"end":2.5,"text":"salt."}]
+    assert eligible_reel_windows([row],record,body)==[]
+    record["words"][1]["start"]=2.1
+    translated=body.model_copy(update={"output_languages":body.output_languages.model_copy(update={"caption_language":"te"})})
+    with pytest.raises(HTTPException):
+        create_sequence(row,{"id":"source"},record,1,2,translated)
