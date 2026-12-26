@@ -73,6 +73,7 @@ export interface ProjectSequence {
   timebase: { numerator: number; denominator: number };
   tracks: ProjectTrack[];
   captions: ProjectCaptionCue[];
+  metadata?: { repurpose?: boolean; rank?: number; requested_count?: number; hook?: string; editorial_score?: number; source_start_sec?: number; source_end_sec?: number; edited_duration_sec?: number; source_asset_id?: string; [key: string]: unknown };
 }
 
 export interface ProjectState {
@@ -87,4 +88,6 @@ export interface ProjectState {
 
 export const projectStateApi = {
   get: (projectId: string) => api<ProjectState>(`/projects/${projectId}/state`),
+  navigation: (projectId:string,sequenceId:string) => api<{version:number;undo_version:number|null;redo_version:number|null}>(
+    `/projects/${projectId}/edit-navigation?sequence_id=${encodeURIComponent(sequenceId)}`),
 };

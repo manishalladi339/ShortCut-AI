@@ -322,13 +322,13 @@ export default function AIDirectorScreen() {
     if (!project || !state) return;
     try {
       setPhase("rendering");
-      setStatusText("Queueing final render…");
+      setStatusText("Queueing protected preview…");
       const queued = await exportsApi.create(project.id, {
         sequence_id: state.active_sequence_id,
-        preset: "vertical_1080p",
+        preset: "preview_480p",
       });
       setLatestExport(queued);
-      await waitForJob(queued.job_id, "Rendering final video");
+      await waitForJob(queued.job_id, "Rendering draft preview");
       const finished = await exportsApi.get(project.id, queued.id);
       setLatestExport(finished);
       setStatusText("Render complete.");
@@ -926,7 +926,7 @@ export default function AIDirectorScreen() {
                 Rendering uses the exact ProjectState version shown above, so later edits cannot silently change a queued export.
               </Text>
               <Button
-                label="Render vertical 1080p"
+                label="Render protected preview"
                 variant="ai"
                 loading={phase === "rendering"}
                 disabled={isBusy}

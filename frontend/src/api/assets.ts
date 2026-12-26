@@ -10,6 +10,7 @@ export interface Asset {
   filename: string;
   mime_type: string;
   kind: AssetKind;
+  purpose?: "source" | "reference";
   size_bytes: number;
   duration_sec: number | null;
   width: number | null;
@@ -36,6 +37,7 @@ export interface PresignResp {
   upload_headers: Record<string, string>;
   storage_key: string;
   expires_at: string;
+  resumable?: boolean;
 }
 
 export interface AssetListResp {
@@ -52,7 +54,12 @@ export const assetsApi = {
     size_bytes: number;
     project_id?: string;
     tags?: string[];
+    purpose?: "source" | "reference";
+    reference_rights_confirmed?: boolean;
+    resume_md5?: string;
   }) => api<PresignResp>("/assets/presign-upload", { method: "POST", body }),
+  parts: (id: string) => api<{part_size:number;part_count:number;completed_parts:number[];status:string}>(`/assets/${id}/upload-parts`),
+  completeParts: (id:string) => api<{ok:true}>(`/assets/${id}/upload-parts/complete`,{method:"POST",body:{}}),
   confirm: (id: string) =>
     api<Asset>(`/assets/${id}/confirm`, { method: "POST", body: {} }),
   list: (
@@ -62,6 +69,8 @@ export const assetsApi = {
       q?: string;
       tag?: string;
       limit?: number;
+      include_references?: boolean;
+      reference_only?: boolean;
     } = {},
   ) => {
     const qs = new URLSearchParams();
@@ -69,6 +78,8 @@ export const assetsApi = {
     if (opts.project_id) qs.set("project_id", opts.project_id);
     if (opts.q) qs.set("q", opts.q);
     if (opts.tag) qs.set("tag", opts.tag);
+    if (opts.include_references) qs.set("include_references", "true");
+    if (opts.reference_only) qs.set("reference_only", "true");
     if (opts.limit) qs.set("limit", String(Math.max(1, Math.min(100, opts.limit))));
     const s = qs.toString();
     return api<AssetListResp>(`/assets${s ? `?${s}` : ""}`);

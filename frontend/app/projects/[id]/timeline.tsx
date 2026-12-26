@@ -12,7 +12,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { WebView } from "react-native-webview";
+import VideoPreview from "@/src/components/VideoPreview";
 
 import { Asset, assetsApi } from "@/src/api/assets";
 import { ExportArtifact, exportsApi } from "@/src/api/exports";
@@ -99,13 +99,13 @@ export default function TimelineReviewScreen() {
     const current = exports.find(
       (item) =>
         item.status === "completed" &&
-        item.download_url &&
+        item.preview_url &&
         item.project_state_version === state.version,
     );
     return (
       current ??
       exports.find(
-        (item) => item.status === "completed" && item.download_url,
+        (item) => item.status === "completed" && item.preview_url,
       ) ??
       null
     );
@@ -127,7 +127,7 @@ export default function TimelineReviewScreen() {
     try {
       let artifact = await exportsApi.create(project.id, {
         sequence_id: sequence.id,
-        preset: "vertical_1080p",
+        preset: "preview_480p",
       });
       setExports((current) => upsertExport(current, artifact));
 
@@ -245,18 +245,9 @@ export default function TimelineReviewScreen() {
             ) : null}
           </View>
 
-          {latestCompletedExport?.download_url ? (
+          {latestCompletedExport?.preview_url ? (
             <View style={styles.playerFrame}>
-              <WebView
-                source={{
-                  html: videoPlayerHtml(latestCompletedExport.download_url),
-                }}
-                originWhitelist={["*"]}
-                allowsInlineMediaPlayback
-                mediaPlaybackRequiresUserAction
-                scrollEnabled={false}
-                style={styles.webview}
-              />
+              <VideoPreview url={latestCompletedExport.preview_url} protectedPreview />
             </View>
           ) : (
             <View style={styles.previewEmpty}>
@@ -962,27 +953,6 @@ function titleCase(value: string) {
   return value
     .replace(/_/g, " ")
     .replace(/\b\w/g, (character) => character.toUpperCase());
-}
-
-function videoPlayerHtml(url: string) {
-  const safe = url
-    .replace(/&/g, "&amp;")
-    .replace(/"/g, "&quot;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-  return `<!doctype html>
-<html>
-<head>
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<style>
-html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden}
-video{width:100%;height:100%;object-fit:contain;background:#000}
-</style>
-</head>
-<body>
-<video src="${safe}" controls playsinline preload="metadata"></video>
-</body>
-</html>`;
 }
 
 function upsertExport(

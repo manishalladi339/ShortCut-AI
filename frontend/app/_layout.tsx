@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { useIconFonts } from "@/src/hooks/use-icon-fonts";
+import { LocaleProvider } from "@/src/store/locale";
 import { AuthProvider } from "@/src/store/auth";
 
 // Prewarm icon fonts (preserved per platform requirements).
@@ -23,7 +24,7 @@ export default function RootLayout() {
 
   return (
     <SafeAreaProvider>
-      <AuthProvider>
+      <LocaleProvider><AuthProvider>
         <StatusBar style="light" />
         <Stack
           screenOptions={{
@@ -32,7 +33,7 @@ export default function RootLayout() {
             animation: "fade",
           }}
         />
-      </AuthProvider>
+      </AuthProvider></LocaleProvider>
     </SafeAreaProvider>
   );
 }

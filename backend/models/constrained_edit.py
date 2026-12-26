@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field, model_validator
 
 class CreateConstrainedEditRequest(BaseModel):
     instruction: str = Field(min_length=2, max_length=1200)
+    sequence_id: str | None = Field(default=None, max_length=120)
+    locale: Literal["en", "hi", "te", "ta", "kn", "ml"] | None = None
     scope_start_sec: float | None = Field(default=None, ge=0, le=7200)
     scope_end_sec: float | None = Field(default=None, gt=0, le=7200)
 
@@ -28,7 +30,11 @@ class ConstrainedEditOperation(BaseModel):
     operation: Literal[
         "remove_clip",
         "set_clip_properties",
+        "scope_music_volume",
+        "create_variant",
+        "add_reviewed_voiceover",
         "update_caption",
+        "translate_caption",
         "remove_caption",
         "remove_speaker_ripple",
         "replace_broll",
@@ -37,7 +43,7 @@ class ConstrainedEditOperation(BaseModel):
         "set_motion_keyframes",
         "set_clip_transition",
     ]
-    component: Literal["story", "broll", "music", "captions"]
+    component: Literal["story", "broll", "music", "captions", "narration"]
     payload: dict[str, Any]
     reason: str
 
@@ -47,8 +53,11 @@ class ConstrainedEditProposalOut(BaseModel):
     project_id: str
     user_id: str
     project_state_version: int = Field(ge=1)
+    sequence_id: str | None = None
     status: Literal["proposed", "applied", "rejected"]
     instruction: str
+    normalized_instruction: str | None = None
+    localized_interpretation: str | None = None
     interpreted_intents: list[str] = Field(default_factory=list)
     scope_start_sec: float = Field(ge=0)
     scope_end_sec: float = Field(gt=0)

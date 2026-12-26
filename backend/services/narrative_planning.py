@@ -11,6 +11,7 @@ from typing import Any, Protocol
 import httpx
 
 from core.config import settings
+from services.ai_meter import reserve_call, record_response
 
 
 class NarrativePlanningError(RuntimeError):
@@ -195,6 +196,7 @@ class OpenAINarrativeProvider:
             },
         }
 
+        ticket = await reserve_call("narrative", settings.NARRATIVE_MODEL, 5)
         try:
             async with httpx.AsyncClient(timeout=settings.AI_PLANNER_TIMEOUT_SEC) as client:
                 response = await client.post(
@@ -205,7 +207,7 @@ class OpenAINarrativeProvider:
                     },
                     json={
                         "model": settings.NARRATIVE_MODEL,
-                        "temperature": 0.2,
+                        "max_completion_tokens": 4096,
                         "response_format": {"type": "json_object"},
                         "messages": [
                             {
@@ -222,6 +224,7 @@ class OpenAINarrativeProvider:
         except httpx.HTTPError as exc:
             raise NarrativePlanningError(str(exc)) from exc
 
+        await record_response(ticket, response, model=settings.NARRATIVE_MODEL)
         if response.status_code >= 400:
             raise NarrativePlanningError(
                 f"narrative provider returned {response.status_code}: "
@@ -255,6 +258,11 @@ class OpenAINarrativeProvider:
         return result
 
 
+def narrative_is_deterministic() -> bool:
+    provider = settings.NARRATIVE_PROVIDER.lower()
+    return provider == 'deterministic' or (provider == 'auto' and not settings.OPENAI_API_KEY)
+
+
 async def structure_narrative(
     *,
     objective: str,
@@ -264,7 +272,7 @@ async def structure_narrative(
     project_intelligence: dict | None = None,
 ) -> dict:
     provider = settings.NARRATIVE_PROVIDER.lower()
-    if provider == "deterministic":
+    if narrative_is_deterministic():
         return deterministic_structure(
             objective=objective,
             project=project,
@@ -272,7 +280,7 @@ async def structure_narrative(
             target_audience=target_audience,
             project_intelligence=project_intelligence,
         )
-    if provider == "openai":
+    if provider in {"openai", "auto"}:
         return await OpenAINarrativeProvider().structure(
             objective=objective,
             project=project,

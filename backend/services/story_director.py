@@ -3,7 +3,7 @@ from __future__ import annotations
 
 
 def candidate_key(item: dict) -> str:
-    return f"{item['asset_id']}:{item['unit_index']}"
+    return item.get("process_evidence_key") or f"{item['asset_id']}:{item['unit_index']}"
 
 
 def _topic_lookup(project_intelligence: dict) -> dict[str, list[dict]]:

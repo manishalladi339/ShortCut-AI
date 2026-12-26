@@ -72,10 +72,49 @@ export async function api<T>(
   const text = await r.text();
   const data = text ? JSON.parse(text) : {};
   if (!r.ok) {
-    const err: ApiError = data?.error ?? { code: "http_error", message: r.statusText };
+    const err: ApiError = data?.error ?? data?.detail?.error ?? { code: "http_error", message: typeof data?.detail === "string" ? data.detail : r.statusText || `HTTP ${r.status}` };
     throw err;
   }
   return data as T;
 }
 
 export const apiBase = BASE;
+
+/** Only explicit user-approved voice recordings use this bounded native upload. */
+export async function transcribeVoiceFile(uri:string,projectId?:string):Promise<{text:string;language?:string}>{
+  const fs=await import("expo-file-system/legacy");
+  const info=await fs.getInfoAsync(uri);
+  if(!info.exists||info.isDirectory||!info.size||info.size>4*1024*1024)throw new Error("Recording is missing or too large.");
+  const url=BASE+"/voice-instructions/transcribe"+(projectId?"?project_id="+encodeURIComponent(projectId):"");
+  const send=async()=>{
+    const token=await getToken();
+    if(!token)throw new Error("Sign in to use voice instructions.");
+    return fs.uploadAsync(url,uri,{httpMethod:"POST",uploadType:fs.FileSystemUploadType.BINARY_CONTENT,
+      headers:{"Authorization":"Bearer "+token,"Content-Type":"audio/mp4"}});
+  };
+  let result=await send();
+  if(result.status===401&&await refreshOnce())result=await send();
+  if(result.status<200||result.status>=300){
+    let message="Voice transcription failed.";
+    try{const body=JSON.parse(result.body);message=body?.error?.message??body?.detail?.error?.message??(typeof body?.detail==="string"?body.detail:message);}catch{}
+    throw new Error(message);
+  }
+  const data=JSON.parse(result.body);
+  if(typeof data.text!=="string"||!data.text.trim())throw new Error("No instruction was recognised.");
+  return data;
+}
+
+/** Authenticated, bounded native upload part; only retry a rejected auth token. */
+export async function sendUploadPart(assetId:string,index:number,uri:string):Promise<void>{
+  const fs=await import("expo-file-system/legacy");
+  const url=BASE+"/assets/"+encodeURIComponent(assetId)+"/upload-parts/"+index;
+  const send=async()=>{
+    const token=await getToken();
+    if(!token)throw new Error("Sign in before uploading.");
+    return fs.uploadAsync(url,uri,{httpMethod:"PUT",uploadType:fs.FileSystemUploadType.BINARY_CONTENT,
+      headers:{"Authorization":"Bearer "+token,"Content-Type":"application/octet-stream"}});
+  };
+  let response=await send();
+  if(response.status===401&&await refreshOnce())response=await send();
+  if(response.status<200||response.status>=300)throw new Error("Upload part failed. Retry to continue from completed parts.");
+}

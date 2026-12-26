@@ -7,7 +7,7 @@ on:
       - "docker-compose.yml"
       - ".github/workflows/backend-ci.yml"
   push:
-    branches: [main]
+    branches: [main, "feature/india-first-local-beta"]
     paths:
       - "backend/**"
       - "docker-compose.yml"
@@ -46,7 +46,7 @@ jobs:
           ffmpeg -version | head -n 1
 
       - name: Install integration-test client dependencies
-        run: python -m pip install pytest requests pydantic httpx python-dotenv boto3
+        run: python -m pip install pytest requests pydantic httpx python-dotenv boto3 motor pymongo pyjwt passlib bcrypt fastapi numpy 'opencv-python-headless>=4.10,<5'
 
       - name: Run API integration tests
         env:

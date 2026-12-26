@@ -18,7 +18,9 @@ being silently ignored.
 from __future__ import annotations
 
 import math
+import shutil
 import subprocess
+from time import perf_counter
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -26,8 +28,16 @@ from tempfile import TemporaryDirectory
 from core.config import settings
 from models.render_plan import RenderPlan
 from services.audio_mastering import AudioMasteringError, master_audio
+from services.audio_cleanup import source_cleanup_filter
+from services.voice_isolation import isolate_clip, validate_budget, VoiceIsolationError
 from services.caption_rendering import build_ass_document
 from services.storage import materialize
+from services.media_probe import probe
+from services.color_fidelity import inspect_color_samples
+from services.video_color import (hdr_to_sdr_filter, sdr_to_bt709_filter, dolby_base_compatible, color_policy,
+                                  SDR_FRAME_TAGS, SDR_ENCODER_TAGS,
+                                  HLG_FRAME_TAGS, HLG_ENCODER_TAGS, PQ_FRAME_TAGS, PQ_ENCODER_TAGS,
+                                  native_hdr_transfer)
 
 
 class RenderExecutionError(RuntimeError):
@@ -330,8 +340,9 @@ def _escape_filter_path(path: Path) -> str:
     return str(path).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
 
 
-def execute(plan: RenderPlan, output_path: Path) -> dict:
-    """Render a deterministic timeline to H.264/AAC MP4."""
+def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> dict:
+    """Render a deterministic timeline to H.264/HEVC and AAC MP4."""
+    started = perf_counter()
     visual_clips = [
         clip for clip in plan.clips if clip.track_kind in {"video", "overlay"}
     ]
@@ -377,10 +388,20 @@ def execute(plan: RenderPlan, output_path: Path) -> dict:
         ]
 
         clip_input_index: dict[str, int] = {}
+        source_colors: dict[str, dict] = {}
+        source_paths: dict[str, Path] = {}
+        source_started = perf_counter()
         with ExitStack() as stack:
             for clip in plan.clips:
-                suffix = Path(clip.source_storage_key).suffix
-                source = stack.enter_context(materialize(clip.source_storage_key, suffix=suffix))
+                # Reuse one local copy per object; retain independent FFmpeg
+                # inputs so trimming and audio filters remain unchanged.
+                key = clip.source_storage_key
+                if key not in source_paths:
+                    source_paths[key] = stack.enter_context(materialize(key, suffix=Path(key).suffix))
+                source = source_paths[key]
+                if clip.track_kind in {"video", "overlay"} and clip.metadata.get("_asset_kind") != "image":
+                    if clip.source_storage_key not in source_colors:
+                        source_colors[clip.source_storage_key] = probe(source)
                 input_index = 2 + len(clip_input_index)
                 clip_input_index[clip.clip_id] = input_index
 
@@ -389,6 +410,41 @@ def execute(plan: RenderPlan, output_path: Path) -> dict:
                 else:
                     command.extend(["-i", str(source)])
 
+            isolated_inputs = {}
+            isolation_cache = {}
+            isolation_clips = [c for c in audio_clips if c.track_kind=="video" and c.volume>0 and c.metadata.get("audio_cleanup")=="isolate_voice"]
+            try:
+                validate_budget([_ticks_to_seconds(c.source_duration, plan.timebase_numerator, plan.timebase_denominator) for c in isolation_clips])
+                for idx,clip in enumerate(isolation_clips):
+                    start=_ticks_to_seconds(clip.source_start,plan.timebase_numerator,plan.timebase_denominator)
+                    duration=_ticks_to_seconds(clip.source_duration,plan.timebase_numerator,plan.timebase_denominator)
+                    key=(clip.source_storage_key,clip.source_start,clip.source_duration)
+                    if key not in isolation_cache:
+                        stem=isolate_clip(source_paths[clip.source_storage_key],start,duration,root/f"isolated-{idx}")
+                        isolation_cache[key]=2+len(clip_input_index)+len(isolation_cache)
+                        command.extend(["-i",str(stem)])
+                    isolated_inputs[clip.clip_id]=isolation_cache[key]
+            except (VoiceIsolationError,OSError,ValueError) as exc:
+                raise RenderExecutionError(str(exc)) from exc
+            source_seconds = perf_counter() - source_started
+            if any(not dolby_base_compatible(meta) for meta in source_colors.values()):
+                raise RenderExecutionError("This Dolby Vision source has no supported tagged base layer. Convert it to standard HLG, HDR10 or SDR before editing; no incorrect color conversion was applied.")
+            hdr_transfer = native_hdr_transfer(ordered_visuals, source_colors)
+            render_color_policy=color_policy(source_colors,hdr_transfer)
+            native_hdr = hdr_transfer is not None
+            frame_tags = (HLG_FRAME_TAGS if hdr_transfer == "arib-std-b67" else
+                          PQ_FRAME_TAGS if native_hdr else SDR_FRAME_TAGS)
+            encoder_tags = (HLG_ENCODER_TAGS if hdr_transfer == "arib-std-b67" else
+                            PQ_ENCODER_TAGS if native_hdr else SDR_ENCODER_TAGS)
+            codec = "libx265" if native_hdr else "libx264"
+            pixel_format = "yuv420p10le" if native_hdr else "yuv420p"
+            encoder_options = ["-x265-params", "pools=2:frame-threads=2:log-level=error"] if native_hdr else []
+            if native_hdr:
+                # Start with a tagged 10-bit canvas and keep YUV data in its
+                # original HDR transfer/matrix through composition.
+                command[5] += f",format=yuv420p10le,{frame_tags}"
+            else:
+                command[5] += f",format=yuv420p,{frame_tags}"
             filters: list[str] = []
             current_video = "0:v"
 
@@ -425,14 +481,32 @@ def execute(plan: RenderPlan, output_path: Path) -> dict:
                 prepared = f"vprep{idx}"
                 rotation_radians = rotation * math.pi / 180.0
 
+                from services.reference_style import COLOR_FILTERS
+                grade = COLOR_FILTERS.get(str(clip.metadata.get("reference_color_grade", "natural")))
+                source_color = source_colors.get(clip.source_storage_key, {})
+                hdr_filter = "" if native_hdr else (hdr_to_sdr_filter(source_color) or sdr_to_bt709_filter(source_color))
+                # Keep already compatible video in YUV. An unnecessary RGB
+                # round trip can change luma/chroma, especially across FFmpeg
+                # builds. Use RGBA only when the input/effect needs it.
+                direct_yuv = native_hdr or (
+                    not grade and abs(rotation) <= 0.000001 and opacity == 1
+                    and (bool(hdr_filter) or (
+                        source_color.get("color_space") == "bt709"
+                        and source_color.get("color_transfer") == "bt709"
+                        and source_color.get("color_primaries") == "bt709"
+                        and source_color.get("color_range") == "tv"
+                    ))
+                )
                 visual_filter = (
                     f"[{source_label}]"
                     f"trim=start={source_start:.6f}:duration={source_duration:.6f},"
                     f"setpts=(PTS-STARTPTS)/{clip.playback_rate},"
                     f"trim=duration={target_duration:.6f},"
-                    f"scale={plan.width}:{plan.height}:force_original_aspect_ratio=decrease,"
+                    + (hdr_filter + "," if hdr_filter else "")
+                    + (grade + "," if grade else "")
+                    + f"scale={plan.width}:{plan.height}:force_original_aspect_ratio=decrease,"
                     f"scale=w='iw*({scale_expr})':h='ih*({scale_expr})':eval=frame,"
-                    "format=rgba,"
+                    + ("format=yuva420p10le," if native_hdr else "format=yuva420p," if direct_yuv else "format=rgba,")
                 )
                 if abs(rotation) > 0.000001:
                     visual_filter += (
@@ -460,8 +534,10 @@ def execute(plan: RenderPlan, output_path: Path) -> dict:
                         f"d={fade_out:.6f}:alpha=1,"
                     )
                 visual_filter += (
-                    f"colorchannelmixer=aa={opacity:.8f},"
-                    f"setpts=PTS+{timeline_start:.6f}/TB"
+                    ("" if direct_yuv else
+                     f"colorchannelmixer=aa={opacity:.8f},"
+                     "scale=out_color_matrix=bt709:out_range=tv,format=yuva420p,")
+                    + f"setpts=PTS+{timeline_start:.6f}/TB"
                     f"[{prepared}]"
                 )
                 filters.append(visual_filter)
@@ -485,11 +561,13 @@ def execute(plan: RenderPlan, output_path: Path) -> dict:
                     f"overlay=x='{overlay_x_expr}':"
                     f"y='{overlay_y_expr}':"
                     "eval=frame:eof_action=pass:shortest=0"
-                    f"[{out_label}]"
+                    + (":format=yuv420p10" if native_hdr else "")
+                    + f"[{out_label}]"
                 )
                 current_video = out_label
 
             prepared_audio: list[tuple[object, str]] = []
+            cleanup_count = 0
             for idx, clip in enumerate(audio_clips):
                 input_index = clip_input_index[clip.clip_id]
                 source_start = _ticks_to_seconds(
@@ -511,19 +589,23 @@ def execute(plan: RenderPlan, output_path: Path) -> dict:
                 )
                 label = f"amixsrc{idx}"
                 fade_in = _audio_transition_seconds(
-                    clip.transition_in,
+                    None if clip.metadata.get("reference_visual_only_fade_in") and clip.track_kind=="video" else clip.transition_in,
                     track_kind=clip.track_kind,
                     numerator=plan.timebase_numerator,
                     denominator=plan.timebase_denominator,
                     clip_duration_sec=target_duration,
                 )
                 fade_out = _audio_transition_seconds(
-                    clip.transition_out,
+                    None if clip.metadata.get("reference_visual_only_fade_out") and clip.track_kind=="video" else clip.transition_out,
                     track_kind=clip.track_kind,
                     numerator=plan.timebase_numerator,
                     denominator=plan.timebase_denominator,
                     clip_duration_sec=target_duration,
                 )
+                if clip.clip_id in isolated_inputs:
+                    input_index=isolated_inputs[clip.clip_id]
+                    source_start=0.0
+                    cleanup_count+=1
                 audio_filter = (
                     f"[{input_index}:a]"
                     f"atrim=start={source_start:.6f}:duration={source_duration:.6f},"
@@ -531,6 +613,14 @@ def execute(plan: RenderPlan, output_path: Path) -> dict:
                     f"{_atempo_chain(clip.playback_rate)},"
                     f"atrim=duration={target_duration:.6f},"
                 )
+                if clip.track_kind == "video" and clip.volume > 0:
+                    try:
+                        cleanup = source_cleanup_filter(clip.metadata.get("audio_cleanup", "off"))
+                    except ValueError as exc:
+                        raise RenderExecutionError(str(exc)) from exc
+                    if cleanup:
+                        audio_filter += cleanup + ","
+                        cleanup_count += 1
                 in_kind = _transition_kind(clip.transition_in)
                 out_kind = _transition_kind(clip.transition_out)
                 if clip.track_kind == "audio" and in_kind not in {None, "fade"}:
@@ -614,6 +704,20 @@ def execute(plan: RenderPlan, output_path: Path) -> dict:
                 "aresample=48000[aout]"
             )
 
+            # Burn subtitles and the server-owned draft watermark into the
+            # same filter graph. Re-encoding intermediate H.264/HEVC files
+            # can degrade the source and triple video encoding work.
+            finishing_filters = []
+            if plan.captions:
+                ass_path = root / "captions.ass"
+                ass_path.write_text(build_ass_document(plan), encoding="utf-8")
+                finishing_filters.append(f"subtitles='{_escape_filter_path(ass_path)}'")
+            if preview:
+                from services.preview_policy import WATERMARK_FILTER
+                finishing_filters.append(WATERMARK_FILTER)
+            finishing_filters.append(frame_tags)
+            filters.append(f"[{current_video}]{','.join(finishing_filters)}[finished_video]")
+            current_video = "finished_video"
             filter_complex = ";".join(filters)
             command.extend(
                 [
@@ -626,13 +730,15 @@ def execute(plan: RenderPlan, output_path: Path) -> dict:
                     "-t",
                     f"{duration_sec:.6f}",
                     "-c:v",
-                    "libx264",
+                    codec,
+                    *encoder_options,
                     "-preset",
                     "veryfast",
                     "-crf",
-                    "23",
+                    "25" if preview else "23",
                     "-pix_fmt",
-                    "yuv420p",
+                    pixel_format,
+                    *encoder_tags,
                     "-c:a",
                     "aac",
                     "-b:a",
@@ -642,45 +748,23 @@ def execute(plan: RenderPlan, output_path: Path) -> dict:
                     str(composed),
                 ]
             )
+            encode_started = perf_counter()
             _run(command)
+            encode_seconds = perf_counter() - encode_started
+            sample_started=perf_counter()
+            render_color_policy["sample_fidelity"]=inspect_color_samples(plan,source_paths,source_colors,composed,
+                render_color_policy["output_transfer"],preview=preview)
+            sample_seconds=perf_counter()-sample_started
 
+        master_started = perf_counter()
         pre_master = composed
-        if plan.captions:
-            ass_path = root / "captions.ass"
-            captioned = root / "captioned.mp4"
-            ass_path.write_text(build_ass_document(plan), encoding="utf-8")
-            _run(
-                [
-                    settings.FFMPEG_PATH,
-                    "-y",
-                    "-i",
-                    str(composed),
-                    "-vf",
-                    f"subtitles='{_escape_filter_path(ass_path)}'",
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "veryfast",
-                    "-crf",
-                    "23",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-c:a",
-                    "copy",
-                    "-movflags",
-                    "+faststart",
-                    str(captioned),
-                ]
-            )
-            pre_master = captioned
-
         if settings.AUDIO_MASTERING_ENABLED:
             try:
                 audio_mastering = master_audio(pre_master, output_path)
             except AudioMasteringError as exc:
                 raise RenderExecutionError(str(exc)) from exc
         else:
-            output_path.write_bytes(pre_master.read_bytes())
+            shutil.copyfile(pre_master, output_path)
             audio_mastering = {
                 "status": "disabled",
                 "target_lufs": float(settings.AUDIO_TARGET_LUFS),
@@ -700,5 +784,15 @@ def execute(plan: RenderPlan, output_path: Path) -> dict:
         "audio_source_count": len(audio_clips),
         "ducked_audio_source_count": len(ducked_audio),
         "caption_count": len(plan.captions),
+        "audio_cleanup_source_count": cleanup_count,
+        "voice_isolation_source_count": len(isolated_inputs),
         "audio_mastering": audio_mastering,
+        "color_policy":render_color_policy,
+        "performance": {"unique_source_count": len(source_paths),
+                        "input_count": len(plan.clips),
+                        "source_prepare_seconds": round(source_seconds,3),
+                        "encode_seconds": round(encode_seconds,3),
+                        "color_sample_seconds": round(sample_seconds,3),
+                        "audio_finish_seconds": round(perf_counter()-master_started,3),
+                        "total_seconds": round(perf_counter()-started,3)},
     }

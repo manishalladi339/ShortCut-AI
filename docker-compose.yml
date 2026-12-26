@@ -13,12 +13,16 @@ services:
   api:
     build:
       context: ./backend
+      args:
+        INSTALL_NARRATION_ALIGNMENT: ${INSTALL_NARRATION_ALIGNMENT:-false}
+        INSTALL_VOICE_ISOLATION: ${INSTALL_VOICE_ISOLATION:-false}
     restart: unless-stopped
     environment: &backend-env
       MONGO_URL: mongodb://mongo:27017
       DB_NAME: shortcut_ai
       JWT_SECRET: local-development-secret-change-me
-      APP_PUBLIC_URL: http://localhost:8001
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:8001}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8081,http://localhost:19006,http://localhost:3000}
       STORAGE_BACKEND: local
       STUB_STORAGE_DIR: /data/storage
       FFPROBE_PATH: ffprobe
@@ -30,13 +34,36 @@ services:
       SCENE_DETECTION_THRESHOLD: "0.35"
       WORKER_POLL_INTERVAL_SEC: "1.0"
       TRANSCRIPTION_PROVIDER: openai
-      TRANSCRIPTION_MODEL: whisper-1
+      TRANSCRIPTION_MODEL: ${TRANSCRIPTION_MODEL:-whisper-1}
+      VISION_MODEL: ${VISION_MODEL:-gpt-6.1-terra}
+      MAX_VISION_FRAMES: ${MAX_VISION_FRAMES:-6}
+      AI_PROJECT_RESERVATION_CENTS: ${AI_PROJECT_RESERVATION_CENTS:-100}
+      AI_GLOBAL_RESERVATION_CENTS: ${AI_GLOBAL_RESERVATION_CENTS:-400}
+      AI_FEATURES_ENABLED: ${AI_FEATURES_ENABLED:-true}
+      AI_CONSENT_REQUIRED: ${AI_CONSENT_REQUIRED:-true}
+      AI_BETA_MAX_AUDIO_SEC: ${AI_BETA_MAX_AUDIO_SEC:-300}
+      REPURPOSE_MAX_SOURCE_SEC: ${REPURPOSE_MAX_SOURCE_SEC:-3600}
+      EDIT_INTENT_MODEL: ${EDIT_INTENT_MODEL:-}
+      NARRATIVE_PROVIDER: ${NARRATIVE_PROVIDER:-auto}
+      NARRATIVE_MODEL: ${NARRATIVE_MODEL:-gpt-6.1-terra}
+      NARRATION_ALIGNMENT_MODEL: ${NARRATION_ALIGNMENT_MODEL:-small}
+      NARRATION_ALIGNMENT_CPU_THREADS: ${NARRATION_ALIGNMENT_CPU_THREADS:-4}
+      NARRATION_ALIGNMENT_LOCAL_FILES_ONLY: ${NARRATION_ALIGNMENT_LOCAL_FILES_ONLY:-false}
+      HF_HOME: /data/model-cache
+      VOICE_ISOLATION_ENABLED: ${VOICE_ISOLATION_ENABLED:-false}
+      VOICE_ISOLATION_MODEL_REPO: ${VOICE_ISOLATION_MODEL_REPO:-/data/model-cache/demucs}
+      VOICE_ISOLATION_MODEL_SHA256: ${VOICE_ISOLATION_MODEL_SHA256:-}
+      VOICE_ISOLATION_TIMEOUT_SEC: ${VOICE_ISOLATION_TIMEOUT_SEC:-120}
+      VOICEOVER_ENABLED: ${VOICEOVER_ENABLED:-false}
+      VOICEOVER_MODEL: ${VOICEOVER_MODEL:-gpt-realtime-2.1-mini}
+      VOICEOVER_VOICE: ${VOICEOVER_VOICE:-marin}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_API_BASE: ${OPENAI_API_BASE:-https://api.openai.com/v1}
     ports:
       - "8001:8001"
     volumes:
       - shortcut-storage:/data/storage
+      - shortcut-model-cache:/data/model-cache
     depends_on:
       mongo:
         condition: service_healthy
@@ -56,11 +83,14 @@ services:
   render-worker:
     build:
       context: ./backend
+      args:
+        INSTALL_VOICE_ISOLATION: ${INSTALL_VOICE_ISOLATION:-false}
     restart: unless-stopped
     command: ["python", "-m", "workers.render_worker"]
     environment: *backend-env
     volumes:
       - shortcut-storage:/data/storage
+      - shortcut-model-cache:/data/model-cache:ro
     depends_on:
       mongo:
         condition: service_healthy
@@ -80,3 +110,4 @@ services:
 volumes:
   shortcut-mongo:
   shortcut-storage:
+  shortcut-model-cache:

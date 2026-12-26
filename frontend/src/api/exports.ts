@@ -35,11 +35,14 @@ export interface ExportArtifact {
   project_id: string;
   sequence_id: string;
   project_state_version: number;
+  render_fingerprint?: string | null;
+  current_project_state_version?: number | null;
   status: string;
   preset: string;
   job_id: string;
   storage_key: string | null;
   download_url: string | null;
+  preview_url: string | null;
   duration_sec: number | null;
   render_metadata: Record<string, any>;
   qa_status: "passed" | "warnings" | "failed" | null;
@@ -51,14 +54,14 @@ export interface ExportArtifact {
 export const exportsApi = {
   create: (
     projectId: string,
-    body: { sequence_id?: string | null; preset?: "vertical_1080p" | "source" } = {},
+    body: { sequence_id?: string | null; preset?: "preview_480p" | "vertical_1080p" | "source"; approved_preview_id?: string } = {},
   ) =>
     api<ExportArtifact>(`/projects/${projectId}/exports`, {
       method: "POST",
       body,
     }),
   list: (projectId: string) =>
-    api<ExportArtifact[]>(`/projects/${projectId}/exports`),
+    api<ExportArtifact[]>(`/projects/${projectId}/exports?limit=100`),
   get: (projectId: string, exportId: string) =>
     api<ExportArtifact>(`/projects/${projectId}/exports/${exportId}`),
 };

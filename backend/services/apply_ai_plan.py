@@ -114,6 +114,7 @@ async def apply_plan(
             "add_clip",
             "add_broll_overlay",
             "add_music_bed",
+            "add_voiceover",
         }
     }
     assets = {}
@@ -123,6 +124,7 @@ async def apply_plan(
                 "id": {"$in": list(asset_ids)},
                 "user_id": user_id,
                 "processing_status": "ready",
+                "purpose": {"$ne": "reference"},
             },
             {"_id": 0, "id": 1, "kind": 1, "duration_sec": 1},
         ).to_list(len(asset_ids))
@@ -148,6 +150,7 @@ async def apply_plan(
             "add_clip",
             "add_broll_overlay",
             "add_music_bed",
+            "add_voiceover",
             "add_caption",
         }:
             raise HTTPException(
@@ -196,7 +199,7 @@ async def apply_plan(
         )
         if operation_type == "add_broll_overlay":
             expected_kind = "overlay"
-        elif operation_type == "add_music_bed":
+        elif operation_type in {"add_music_bed", "add_voiceover"}:
             expected_kind = "audio"
         else:
             expected_kind = "video"
@@ -251,13 +254,14 @@ async def apply_plan(
                             for clip in related_track.get("clips", [])
                             if not (
                                 clip.get("metadata", {}).get("ai_plan_id")
-                                and clip.get("metadata", {}).get("music_bed")
+                                and (clip.get("metadata", {}).get("music_bed")
+                                     or clip.get("metadata", {}).get("voiceover"))
                             )
                         ]
             touched_video_tracks.add(key)
 
         asset = assets[payload["asset_id"]]
-        if operation_type == "add_music_bed":
+        if operation_type in {"add_music_bed", "add_voiceover"}:
             if asset["kind"] != "audio":
                 raise HTTPException(
                     status_code=422,
@@ -277,7 +281,11 @@ async def apply_plan(
         source_start = int(payload.get("source_start", 0))
         source_duration = int(payload["source_duration"])
         asset_duration_sec = float(asset.get("duration_sec") or 0.0)
-        if asset_duration_sec > 0:
+        if asset['kind'] == 'image':
+            tps = sequence['timebase']['numerator'] / sequence['timebase']['denominator']
+            if source_start != 0 or source_duration <= 0 or source_duration > round(60 * tps):
+                raise HTTPException(422, detail='Invalid still-image hold duration')
+        elif asset_duration_sec > 0:
             ticks_per_second = (
                 sequence["timebase"]["numerator"]
                 / sequence["timebase"]["denominator"]
@@ -315,6 +323,7 @@ async def apply_plan(
         )
         track["clips"].append(clip.model_dump(mode="json"))
 
+    persist_initial_compliance(candidate,plan,touched_video_tracks,skipped_operation_ids)
     now = utc_now()
     candidate["version"] = state["version"] + 1
     candidate["updated_at"] = now
@@ -375,3 +384,18 @@ async def apply_plan(
         },
     )
     return candidate
+
+
+def persist_initial_compliance(candidate,plan,touched_video_tracks,skipped_operation_ids):
+    """Keep historical initial-plan notes scoped to the actual applied reel."""
+    compliance=(plan.get("evaluation") or {}).get("instruction_compliance")
+    touched={sid for sid,_ in touched_video_tracks}
+    for seq in candidate["sequences"]:
+        if seq["id"] not in touched:
+            continue
+        metadata=seq.setdefault("metadata",{})
+        if isinstance(compliance,dict) and not skipped_operation_ids:
+            metadata["instruction_compliance"]=copy.deepcopy(compliance)
+        else:
+            # A partial review may no longer match the full plan's findings.
+            metadata.pop("instruction_compliance",None)

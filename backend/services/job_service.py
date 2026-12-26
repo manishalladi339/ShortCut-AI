@@ -47,10 +47,11 @@ async def enqueue(
     asset_id: str | None = None,
     payload: dict[str, Any] | None = None,
     max_attempts: int = 3,
+    job_id: str | None = None,
 ) -> dict:
     now = utc_now()
     doc = {
-        "id": str(uuid.uuid4()),
+        "id": job_id or str(uuid.uuid4()),
         "user_id": user_id,
         "project_id": project_id,
         "asset_id": asset_id,

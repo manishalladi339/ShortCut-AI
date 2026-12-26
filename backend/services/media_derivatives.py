@@ -8,6 +8,8 @@ from typing import Any
 
 from core.config import settings
 from services.storage import StorageBackend
+from services.media_probe import probe
+from services.video_color import sdr_analysis_filter, SDR_ENCODER_TAGS
 
 
 class MediaDerivativeError(RuntimeError):
@@ -37,8 +39,17 @@ def generate(
     source_path: Path,
     asset: dict,
     storage: StorageBackend,
+    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Generate practical editing derivatives and upload them to object storage."""
+    """Generate only derivatives supported by actual source streams."""
+    metadata = metadata if metadata is not None else probe(source_path)
+    if asset["kind"] in {"video", "image"} and not metadata.get("video_codec"):
+        raise MediaDerivativeError("The selected visual file contains no video/image stream.")
+    if asset["kind"] == "audio" and not metadata.get("audio_codec"):
+        raise MediaDerivativeError("The selected audio file contains no audio stream.")
+    normalization=sdr_analysis_filter(metadata) if asset["kind"]=="video" else ""
+    prefix=normalization+"," if normalization else ""
+    proxy_tags=list(SDR_ENCODER_TAGS) if normalization else []
     with TemporaryDirectory(prefix="shortcut-derivatives-") as tmp:
         root = Path(tmp)
         results: dict[str, Any] = {}
@@ -51,13 +62,13 @@ def generate(
                     settings.FFMPEG_PATH,
                     "-y",
                     "-ss",
-                    "00:00:00.500",
+                    f"{min(.5, max(0., float(metadata.get('duration_sec') or 0)/4)):.6f}",
                     "-i",
                     str(source_path),
                     "-frames:v",
                     "1",
                     "-vf",
-                    "scale=640:-2",
+                    prefix+"scale=640:-2",
                     str(thumb),
                 ]
             else:
@@ -69,10 +80,18 @@ def generate(
                     "-frames:v",
                     "1",
                     "-vf",
-                    "scale=640:-2",
+                    prefix+"scale=640:-2",
                     str(thumb),
                 ]
             _run(command, settings.MEDIA_DERIVATIVE_TIMEOUT_SEC)
+            # Very short clips or unusual timestamps may have no frame after
+            # seeking. Retry at the beginning, not by declaring valid media bad.
+            if not thumb.is_file() and asset["kind"] == "video":
+                _run([settings.FFMPEG_PATH, "-y", "-i", str(source_path),
+                      "-frames:v", "1", "-vf", prefix+"scale=640:-2", str(thumb)],
+                     settings.MEDIA_DERIVATIVE_TIMEOUT_SEC)
+            if not thumb.is_file():
+                raise MediaDerivativeError("No decodable thumbnail frame.")
             key = f"{base}/thumbnail.jpg"
             storage.upload_file(key, thumb, content_type="image/jpeg")
             results["thumbnail"] = {"storage_key": key, "mime_type": "image/jpeg"}
@@ -86,13 +105,14 @@ def generate(
                     "-i",
                     str(source_path),
                     "-vf",
-                    "scale='min(1280,iw)':-2",
+                    prefix+"scale='min(1280,iw)':-2",
                     "-c:v",
                     "libx264",
                     "-preset",
                     "veryfast",
                     "-crf",
                     "25",
+                    *proxy_tags,
                     "-c:a",
                     "aac",
                     "-b:a",
@@ -107,7 +127,7 @@ def generate(
             storage.upload_file(key, proxy, content_type="video/mp4")
             results["proxy"] = {"storage_key": key, "mime_type": "video/mp4"}
 
-        if asset["kind"] in {"video", "audio"}:
+        if asset["kind"] in {"video", "audio"} and metadata.get("audio_codec"):
             waveform = root / "waveform.png"
             _run(
                 [
@@ -116,7 +136,8 @@ def generate(
                     "-i",
                     str(source_path),
                     "-filter_complex",
-                    "showwavespic=s=1200x240:split_channels=1",
+                    "[0:a:0]showwavespic=s=1200x240:split_channels=1[wave]",
+                    "-map", "[wave]",
                     "-frames:v",
                     "1",
                     str(waveform),

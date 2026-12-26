@@ -90,3 +90,20 @@ def test_unknown_animation_falls_back_to_static_position():
     document = build_ass_document(_plan({"animation": "{malicious}"}))
     assert r"\pos(540,1651)" in document
     assert "malicious" not in document
+
+
+def test_indic_caption_font_selection():
+    from services.caption_rendering import _caption_font
+    assert _caption_font("మీ వీడియో రెడీ") == "Noto Sans Telugu"
+    assert _caption_font("आपका वीडियो") == "Noto Sans Devanagari"
+    assert _caption_font("உங்க வீடியோ") == "Noto Sans Tamil"
+    assert _caption_font("ನಿಮ್ಮ ವಿಡಿಯೋ") == "Noto Sans Kannada"
+    assert _caption_font("നിങ്ങളുടെ വീഡിയോ") == "Noto Sans Malayalam"
+    assert _caption_font("Hello") == "Arial"
+
+
+
+def test_ass_uses_smart_wrapping_and_proportional_safe_margins():
+    document = build_ass_document(_plan({}))
+    assert "WrapStyle: 0" in document
+    assert ",2,76,76,80,1" in document

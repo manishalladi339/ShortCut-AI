@@ -214,18 +214,16 @@ def test_scoped_edit_never_mutates_an_item_that_crosses_the_scope_boundary():
 
 
 def test_local_music_request_does_not_change_a_full_length_music_bed():
-    try:
-        build_constrained_proposal(
-            project_id="project-1",
-            user_id="user-1",
-            state=_state(),
-            instruction="Lower the music in the intro",
-        )
-    except ValueError as exc:
-        assert "no matching timeline items" in str(exc)
-    else:
-        raise AssertionError("localized music change must not leak outside scope")
-
+    state=_state()
+    proposal=build_constrained_proposal(project_id="project-1",user_id="user-1",state=state,
+                                        instruction="Lower the music in the intro")
+    from models.constrained_edit import ConstrainedEditOperation
+    assert ConstrainedEditOperation(**proposal["operations"][0]).operation=="scope_music_volume"
+    changed=apply_constrained_operations(state=state,operations=proposal["operations"])
+    music=next(t for t in changed["sequences"][0]["tracks"] if t["id"]=="audio")["clips"]
+    assert [(x["timeline_start"],x["duration"],x["source_start"],x["source_duration"],x["volume"]) for x in music]==[
+        (0,10000,0,10000,.06),(10000,10000,10000,10000,.12)]
+    assert state["sequences"][0]["tracks"][2]["clips"][0]["volume"]==.12
 
 
 def _speaker_state():
@@ -733,3 +731,124 @@ def test_motion_refuses_clip_that_crosses_requested_scope_boundary():
         assert "no matching timeline items" in str(exc)
     else:
         raise AssertionError("motion must not leak outside the approved scope")
+
+
+def test_middle_range_prompt_changes_only_matching_caption():
+    state=_state()
+    for instruction in ("Make captions smaller between 10 and 20 seconds",
+                        "Make captions smaller from 00:10 to 00:20",
+                        "Make captions smaller 10–20 seconds"):
+        proposal=build_constrained_proposal(project_id="project-1",user_id="user-1",state=state,instruction=instruction)
+        assert (proposal["scope_start_sec"],proposal["scope_end_sec"])==(10,20)
+        assert [op["payload"]["caption_id"] for op in proposal["operations"]]==["cap-2"]
+
+
+def test_unresolved_or_invalid_scope_never_falls_back_to_whole_video():
+    import pytest
+    for instruction in ("Make captions smaller at 12 seconds",
+                        "Make captions smaller in that section",
+                        "Make captions smaller between 15 and 5 seconds",
+                        "Make captions smaller between 30 and 40 seconds",
+                        "Make captions smaller from 1 to 4 seconds and from 3 to 5 seconds"):
+        with pytest.raises(ValueError):
+            build_constrained_proposal(project_id="project-1",user_id="user-1",state=_state(),instruction=instruction)
+
+
+def test_remove_subtitles_does_not_remove_title_or_synthetic_disclosure():
+    state=_state()
+    seq=state["sequences"][0]
+    for name in ("generated_overlay","voiceover_disclosure"):
+        seq["captions"].append({"id":name,"start":0,"duration":1000,"text":"Label","style":{"source":name}})
+    proposal=build_constrained_proposal(project_id="project-1",user_id="user-1",state=state,instruction="Remove captions")
+    result=apply_constrained_operations(state=state,operations=proposal["operations"])
+    assert {c["id"] for c in result["sequences"][0]["captions"]}=={"generated_overlay","voiceover_disclosure"}
+
+
+def test_negated_mutations_are_not_treated_as_positive_edits():
+    import pytest
+    for instruction in ("Don't remove captions","Do not lower music",
+                        "Never remove B-roll","Don't make captions smaller"):
+        with pytest.raises(ValueError):
+            build_constrained_proposal(project_id="project-1",user_id="user-1",state=_state(),instruction=instruction)
+
+
+def test_multi_range_caption_prompt_preserves_gap_and_other_components():
+    state=_state()
+    state["sequences"][0]["captions"].append({"id":"gap","start":6000,"duration":1000,
+        "text":"Do not change","style":{"source":"transcript"}})
+    for instruction in ("Make captions smaller in 1–4 seconds and 12–15 seconds",
+                        "Make captions smaller from 1 to 4 seconds and from 12 to 15 seconds"):
+        proposal=build_constrained_proposal(project_id="project-1",user_id="user-1",state=state,instruction=instruction)
+        assert [op["payload"]["caption_id"] for op in proposal["operations"]]==["cap-1","cap-2"]
+        assert "1.00s–4.00s" in proposal["summary"] and "12.00s–15.00s" in proposal["summary"]
+        updated=apply_constrained_operations(state=state,operations=proposal["operations"])
+        cues={c["id"]:c for c in updated["sequences"][0]["captions"]}
+        assert cues["cap-1"]["style"]["size_scale"]==.85 and cues["cap-2"]["style"]["size_scale"]==.85
+        assert "size_scale" not in cues["gap"]["style"]
+        assert updated["sequences"][0]["tracks"][0]["clips"][0]["duration"]==20000
+
+
+def test_new_variant_creates_empty_independent_sequence_without_altering_original():
+    from models.project_state import ProjectStateDocument
+    from models.constrained_edit import ConstrainedEditOperation
+    state=ProjectStateDocument(**_state()).model_dump()
+    proposal=build_constrained_proposal(project_id="project-1",user_id="user-1",state=state,
+        instruction="Make a completely new variant while preserving this reel")
+    assert ConstrainedEditOperation(**proposal["operations"][0]).operation=="create_variant"
+    result=apply_constrained_operations(state=state,operations=proposal["operations"])
+    assert result["sequences"][0]==state["sequences"][0]
+    assert len(result["sequences"])==2
+    variant=result["sequences"][1]
+    assert variant["id"]==result["active_sequence_id"] and variant["metadata"]["variant_of"]=="seq"
+    assert not variant["captions"] and all(not track["clips"] for track in variant["tracks"])
+    assert len(state["sequences"])==1
+
+
+def test_exact_multilingual_revisions_use_same_reviewed_operations_without_ai():
+    from services.edit_intent_language import direct_edit_instruction
+    for locale,phrase in [("en","Make captions smaller."),("hi","कैप्शन छोटे करो"),
+        ("te","క్యాప్షన్లు చిన్నగా చేయండి"),("ta","கேப்ஷன்களை சிறியதாக்குங்க"),
+        ("kn","ಕ್ಯಾಪ್ಷನ್ ಚಿಕ್ಕದಾಗಿಸಿ"),("ml","ക്യാപ്ഷൻ ചെറുതാക്കൂ")]:
+        command,review=direct_edit_instruction(phrase,locale)
+        assert command=="make captions smaller" and phrase in review
+        proposal=build_constrained_proposal(project_id="project-1",user_id="user-1",
+            state=_state(),instruction=command)
+        assert proposal["interpreted_intents"]==["restyle_captions"]
+        assert all(o["component"]=="captions" for o in proposal["operations"])
+    for locale,phrase in [("en","Lower the music"),("hi","म्यूजिक कम करो"),
+        ("te","మ్యూజిక్ తగ్గించండి"),("ta","மியூசிக்கை குறைங்க"),
+        ("kn","ಮ್ಯೂಸಿಕ್ ಕಡಿಮೆ ಮಾಡಿ"),("ml","മ്യൂസിക് കുറയ്ക്കൂ")]:
+        command,_=direct_edit_instruction(phrase,locale)
+        proposal=build_constrained_proposal(project_id="project-1",user_id="user-1",
+            state=_state(),instruction=command)
+        assert proposal["interpreted_intents"]==["lower_music"]
+        assert all(o["component"]=="music" for o in proposal["operations"])
+
+
+def test_direct_commands_never_ignore_negation_scope_or_compound_instructions():
+    from services.edit_intent_language import direct_edit_instruction
+    for phrase in ("Do not lower the music","Lower the music and remove captions",
+                   "Make captions smaller in the intro","Lower the music from 5 to 10 seconds",
+                   "Maybe lower the music?","Lower the music, but not on reel 2"):
+        assert direct_edit_instruction(phrase,"en") is None
+    assert direct_edit_instruction("మ్యూజిక్ తగ్గించండి కానీ మొదట్లో కాదు","te") is None
+    assert direct_edit_instruction("Make captions smaller","te") is None
+
+
+def test_user_replacing_reference_fade_clears_only_that_sides_audio_override():
+    state=_state()
+    clip=state["sequences"][0]["tracks"][0]["clips"][0]
+    clip["metadata"].update(reference_visual_only_fade_in=True,reference_fade_in_sec=.5,
+                            reference_visual_only_fade_out=True,reference_fade_out_sec=.5)
+    clip["transition_in"]={"kind":"fade","duration":500}
+    clip["transition_out"]={"kind":"fade","duration":500}
+    op={"operation":"set_clip_transition","component":"story","payload":{
+        "sequence_id":"seq","track_id":"video","clip_id":"primary",
+        "transition_in":{"kind":"fade","duration":300}}}
+    updated=apply_constrained_operations(state=state,operations=[op])
+    after=updated["sequences"][0]["tracks"][0]["clips"][0]
+    assert after["transition_in"]["duration"]==300
+    assert "reference_visual_only_fade_in" not in after["metadata"]
+    assert "reference_fade_in_sec" not in after["metadata"]
+    assert after["metadata"]["reference_visual_only_fade_out"]
+    assert clip["metadata"]["reference_visual_only_fade_in"]

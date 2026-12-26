@@ -89,3 +89,45 @@ def test_music_bed_is_optional_during_granular_review():
     ]
     assert "m1" not in applied
     assert skipped == ["m1"]
+
+
+def _narrated_plan(volume=1.):
+    from services.voiceover import DISCLOSURE
+    return [
+        {"id":"v","operation":"add_clip","payload":{"sequence_id":"s","volume":volume}},
+        {"id":"n","operation":"add_voiceover","payload":{"sequence_id":"s","asset_id":"voice",
+            "timeline_start":0,"metadata":{"output_language":"te"}}},
+        {"id":"d","operation":"add_caption","payload":{"sequence_id":"s","start":0,"duration":3000,
+            "text":DISCLOSURE["te"],"style":{"source":"voiceover_disclosure","output_language":"te",
+                "vertical_position":"voiceover_label"}}},
+        {"id":"c","operation":"add_caption","payload":{"sequence_id":"s","style":{"source":"narration_transcript",
+            "narration_asset_id":"voice"}}},
+    ]
+
+
+def test_review_narration_disclosure_dependency():
+    ops=_narrated_plan()
+    assert select_reviewed_operations(ops,None)[0]==ops
+    assert select_reviewed_operations(ops,["v","n","d"])[1]==["v","n","d"]
+    assert select_reviewed_operations(ops,["v"])[1]==["v"]
+    for ids in (["v","n"],["v","d"],["v","c"]):
+        with pytest.raises(PlanReviewError):
+            select_reviewed_operations(ops,ids)
+    ops[2]["payload"]["text"]="Other text"
+    with pytest.raises(PlanReviewError,match="missing or altered"):
+        select_reviewed_operations(ops,None)
+
+
+def test_review_cannot_omit_voiceover_if_original_audio_was_attenuated():
+    ops=_narrated_plan(volume=.25)
+    with pytest.raises(PlanReviewError) as exc:
+        select_reviewed_operations(ops,["v"])
+    assert exc.value.code=="planner.narration_audio_dependency"
+
+
+def test_review_cannot_use_narration_subtitle_for_a_different_sequence():
+    ops=_narrated_plan()
+    ops[3]["payload"]["sequence_id"]="other"
+    with pytest.raises(PlanReviewError) as exc:
+        select_reviewed_operations(ops,None)
+    assert exc.value.code=="planner.narration_caption_dependency"

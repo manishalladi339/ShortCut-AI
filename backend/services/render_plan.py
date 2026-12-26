@@ -5,6 +5,7 @@ from fastapi import HTTPException
 
 from db.mongo import get_db
 from models.render_plan import RenderCaption, RenderClip, RenderPlan
+from services.video_color import source_color_error
 
 
 async def compile_render_plan(
@@ -37,7 +38,7 @@ async def compile_render_plan(
     assets = {}
     if asset_ids:
         docs = await db.assets.find(
-            {"id": {"$in": list(asset_ids)}, "user_id": user_id},
+            {"id": {"$in": list(asset_ids)}, "user_id": user_id, "purpose": {"$ne": "reference"}},
             {"_id": 0},
         ).to_list(len(asset_ids))
         assets = {doc["id"]: doc for doc in docs}
@@ -74,10 +75,16 @@ async def compile_render_plan(
                         }
                     },
                 )
+            if track["kind"] in {"video","overlay"}:
+                color_error=source_color_error(asset.get("kind"),asset.get("media_metadata"))
+                if color_error:
+                    raise HTTPException(422,detail={"error":{"code":"media.unsupported_color","message":color_error}})
             metadata = {
                 **clip.get("metadata", {}),
                 "_asset_kind": asset.get("kind"),
                 "_asset_audio_codec": asset.get("media_metadata", {}).get("audio_codec"),
+                "_generated_voiceover": bool(asset.get("media_metadata", {}).get("generated_voiceover")),
+                "_voiceover_language": asset.get("language"),
                 "_transform": clip.get("transform", {}),
             }
             render_clip = RenderClip(
@@ -105,8 +112,40 @@ async def compile_render_plan(
     render_captions = [
         RenderCaption(**cue)
         for cue in sorted(sequence.get("captions", []), key=lambda item: item["start"])
+        if (cue.get("style") or {}).get("source") != "voiceover_disclosure"
     ]
+    # Disclosure is derived from the actual audio asset, not an optional AI
+    # caption selection. It remains present even if users remove other captions.
+    from services.voiceover import DISCLOSURE
+    voiceovers = [c for c in render_clips if c.metadata.get("_generated_voiceover")
+                  and c.volume > 0]
+    for clip in voiceovers:
+        tps = sequence["timebase"]["numerator"] / sequence["timebase"]["denominator"]
+        render_captions.append(RenderCaption(
+            id="voiceover-disclosure-" + clip.clip_id,
+            start=clip.timeline_start,
+            duration=min(clip.duration, max(1, round(3*tps))),
+            text=DISCLOSURE.get(clip.metadata.get("_voiceover_language"), DISCLOSURE["en"]),
+            style={"source": "voiceover_disclosure", "vertical_position": "voiceover_label",
+                   "preset": "minimal", "size_scale": .75},
+        ))
     for cue in render_captions:
+        style = cue.style or {}
+        if style.get("source") == "narration_transcript":
+            # If an advanced timeline mutation changes audio without updating
+            # its measured cues, fail rather than export misleading subtitles.
+            matches = [clip for clip in voiceovers
+                       if clip.asset_id == style.get("narration_asset_id")
+                       and clip.source_start == style.get("narration_source_start")
+                       and clip.source_duration == style.get("narration_source_duration")
+                       and abs(clip.playback_rate - float(style.get("narration_playback_rate", -1))) < 1e-6
+                       and cue.start == clip.timeline_start + style.get("narration_relative_start", -1)
+                       and cue.duration == style.get("narration_duration")
+                       and cue.start + cue.duration <= clip.timeline_start + clip.duration]
+            if not matches:
+                raise HTTPException(409, detail={"error": {
+                    "code": "render.narration_out_of_sync",
+                    "message": "Narration changed independently of its subtitles. Restore the matching edit before rendering."}})
         duration_ticks = max(duration_ticks, cue.start + cue.duration)
 
     return RenderPlan(

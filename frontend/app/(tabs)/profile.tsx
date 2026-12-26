@@ -4,6 +4,8 @@ import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Button } from "@/src/components/ui/Button";
+import AIConsent from "@/src/components/AIConsent";
+import { useLocale } from "@/src/store/locale";
 import { useAuth } from "@/src/store/auth";
 import { colors, radius, spacing, typography } from "@/src/theme";
 
@@ -11,6 +13,7 @@ export default function Profile() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { user, signout, deleteAccount } = useAuth();
+  const { t } = useLocale();
 
   async function doSignout() {
     await signout();
@@ -22,7 +25,7 @@ export default function Profile() {
     if (email) {
       Linking.openURL(`mailto:${email}`);
     } else {
-      Alert.alert("Support", "Support contact has not been configured yet.");
+      Alert.alert(t("support"), t("supportUnavailable"));
     }
   }
 
@@ -31,23 +34,23 @@ export default function Profile() {
       await deleteAccount();
       router.replace("/(auth)/welcome");
     } catch (e: any) {
-      Alert.alert("Could not delete account", e?.message ?? "Try again");
+      Alert.alert(t("retry"));
     }
   }
 
   function confirmDeleteAccount() {
-    const message = "This permanently deletes your ShortCut AI account, projects, uploads and exports. This cannot be undone.";
+    const message = t("deleteWarning");
     if (Platform.OS === "web" && typeof window !== "undefined") {
       if (window.confirm(message)) void performDelete();
       return;
     }
     Alert.alert(
-      "Delete account?",
+      t("deleteAccount"),
       message,
       [
-        { text: "Cancel", style: "cancel" },
+        { text: t("cancel"), style: "cancel" },
         {
-          text: "Delete account",
+          text: t("deleteAccount"),
           style: "destructive",
           onPress: () => void performDelete(),
         },
@@ -62,7 +65,7 @@ export default function Profile() {
       <ScrollView contentContainerStyle={{ paddingBottom: 88 + insets.bottom + spacing.xl }}>
         <View style={styles.header}>
           <Text style={[typography.h2, { color: colors.textHigh }]} testID="profile-title">
-            Profile
+            {t("profile")}
           </Text>
         </View>
 
@@ -87,21 +90,19 @@ export default function Profile() {
         </View>
 
         <View style={styles.section}>
-          <Text style={[typography.overline, { color: colors.textMedium }]}>Account</Text>
-          <Row icon="person" label="Edit profile" testID="profile-edit-row" />
-          <Row icon="card" label="Subscription" testID="profile-subscription-row" />
-          <Row icon="color-palette" label="Brand Kit" testID="profile-brand-row" />
-          <Row icon="notifications" label="Notifications" testID="profile-notif-row" />
-          <Row icon="help-circle" label="Help & Support" testID="profile-help-row" onPress={openSupport} />
-          <Row icon="shield-checkmark" label="Privacy Policy" testID="profile-privacy-row" onPress={() => router.push("/legal/privacy" as any)} />
-          <Row icon="document-text" label="Terms of Service" testID="profile-terms-row" onPress={() => router.push("/legal/terms" as any)} />
+          <Text style={[typography.overline, { color: colors.textMedium }]}>{t("profile")}</Text>
+          <Row icon="language" label={t("language")} testID="profile-language-row" onPress={() => router.push("/language")} />
+          <Row icon="help-circle" label={t("support")} testID="profile-help-row" onPress={openSupport} />
+          <Row icon="shield-checkmark" label={t("privacy")} testID="profile-privacy-row" onPress={() => router.push("/legal/privacy" as any)} />
+          <Row icon="document-text" label={t("terms")} testID="profile-terms-row" onPress={() => router.push("/legal/terms" as any)} />
+          <AIConsent userId={user.id} showGranted/>
         </View>
 
         <View style={{ paddingHorizontal: spacing.screenPadding, marginTop: spacing.xl }}>
-          <Button label="Sign out" variant="secondary" onPress={doSignout} testID="profile-signout-button" />
+          <Button label={t("signOut")} variant="secondary" onPress={doSignout} testID="profile-signout-button" />
           <View style={{ height: spacing.md }} />
           <Button
-            label="Delete account"
+            label={t("deleteAccount")}
             variant="secondary"
             onPress={confirmDeleteAccount}
             testID="profile-delete-account-button"

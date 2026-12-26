@@ -34,6 +34,7 @@ def select_reviewed_operations(
     captions and overlays are positioned against that output timeline.
     """
     if requested_ids is None:
+        _validate_narration_review(operations,operations)
         ids = [
             str(operation.get("id"))
             for operation in operations
@@ -78,6 +79,14 @@ def select_reviewed_operations(
         for operation in operations
         if str(operation["id"]) in selected_set
     ]
+    narration_ids = {op["payload"]["asset_id"] for op in selected
+                     if op.get("operation") == "add_voiceover"}
+    for op in selected:
+        style = (op.get("payload") or {}).get("style") or {}
+        if style.get("source") == "narration_transcript" and style.get("narration_asset_id") not in narration_ids:
+            raise PlanReviewError("planner.narration_caption_dependency",
+                                  "Narration subtitles require the associated voiceover.")
+    _validate_narration_review(operations,selected)
     applied_ids = [str(operation["id"]) for operation in selected]
     skipped_ids = [
         str(operation["id"])
@@ -85,3 +94,50 @@ def select_reviewed_operations(
         if str(operation["id"]) not in selected_set
     ]
     return selected, applied_ids, skipped_ids
+
+
+def _validate_narration_review(all_operations, selected):
+    """Never allow synthetic narration without its corresponding disclosure.
+
+    Every initial narration plan currently supports a single voice per
+    sequence. Preserve the existing narration-caption dependency check, and
+    disallow omission of narration if the primary source was attenuated.
+    """
+    voices={}
+    disclosures={}
+    for op in selected:
+        payload=op.get("payload") or {}
+        sid=payload.get("sequence_id")
+        if op.get("operation")=="add_voiceover":
+            voices.setdefault(sid,[]).append(payload)
+        if op.get("operation")=="add_caption" and (payload.get("style") or {}).get("source")=="voiceover_disclosure":
+            disclosures.setdefault(sid,[]).append(payload)
+    if set(voices)!=set(disclosures):
+        raise PlanReviewError("planner.narration_disclosure_dependency",
+                              "AI narration and its disclosure must be applied together.")
+    if voices:
+        from services.voiceover import DISCLOSURE
+        for sid,group in voices.items():
+            labels=disclosures[sid]
+            if len(group)!=1 or len(labels)!=1:
+                raise PlanReviewError("planner.narration_disclosure_dependency","Exactly one disclosure is required for each narrated sequence.")
+            voice,label=group[0],labels[0]
+            lang=(voice.get("metadata") or {}).get("output_language")
+            style=label.get("style") or {}
+            if (lang not in DISCLOSURE or label.get("text")!=DISCLOSURE[lang]
+                or style.get("output_language")!=lang or style.get("vertical_position")!="voiceover_label"
+                or label.get("start")!=voice.get("timeline_start") or not isinstance(label.get("duration"),int)
+                or label["duration"]<=0):
+                raise PlanReviewError("planner.narration_disclosure_dependency","The AI narration disclosure is missing or altered.")
+    planned={op.get("payload",{}).get("sequence_id") for op in all_operations if op.get("operation")=="add_voiceover"}
+    for op in selected:
+        payload=op.get("payload") or {}
+        if (op.get("operation")=="add_clip" and payload.get("sequence_id") in planned-voices.keys()
+            and float(payload.get("volume",1.0))<1.0):
+            raise PlanReviewError("planner.narration_audio_dependency",
+                "Removing narration would leave the original audio reduced or muted. Regenerate without narration.")
+        if op.get("operation")=="add_caption" and (payload.get("style") or {}).get("source")=="narration_transcript":
+            group=voices.get(payload.get("sequence_id"),[])
+            if not any(v.get("asset_id")==payload["style"].get("narration_asset_id") for v in group):
+                raise PlanReviewError("planner.narration_caption_dependency",
+                                      "Narration subtitles require the associated voiceover.")

@@ -10,7 +10,11 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.shortcutai.app",
-      "buildNumber": "1"
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSPhotoLibraryAddUsageDescription": "Allow ShortCut AI to save the finished videos you choose to export.",
+        "NSMicrophoneUsageDescription": "Record editing instructions only when you choose to use the microphone."
+      }
     },
     "android": {
       "adaptiveIcon": {

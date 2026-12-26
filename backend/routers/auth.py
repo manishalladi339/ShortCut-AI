@@ -430,3 +430,22 @@ async def reset_password(request: Request, body: ResetPasswordBody) -> dict:
 @router.get("/me", response_model=UserPublic)
 async def me(user: dict = Depends(get_current_user)) -> UserPublic:
     return _user_to_public(user)
+
+
+@router.get("/ai-consent")
+async def get_ai_consent(user: dict = Depends(get_current_user)):
+    from services.ai_consent import consent_status
+    return consent_status(user)
+
+
+@router.put("/ai-consent")
+async def set_ai_consent(body: dict, user: dict = Depends(get_current_user)):
+    from services.ai_consent import CONSENT_VERSION, consent_status
+    if set(body)!={"version","granted"} or body.get("version")!=CONSENT_VERSION or type(body.get("granted")) is not bool:
+        raise HTTPException(422,detail="Review the current AI consent notice and choose whether to allow processing.")
+    changes={"ai_processing_consent_version":CONSENT_VERSION if body["granted"] else None,
+             "ai_processing_consent_updated_at":utc_now()}
+    result=await get_db().users.update_one({"id":user["id"]},{"$set":changes})
+    if not result.matched_count:
+        raise HTTPException(404,detail="Account not found.")
+    return consent_status(changes)

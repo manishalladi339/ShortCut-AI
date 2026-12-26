@@ -20,6 +20,20 @@ def _escape_ass_text(text: str) -> str:
     return safe.strip()
 
 
+def _caption_font(text: str) -> str:
+    """Select a known Noto font for Indic scripts; fontconfig supplies fallback glyphs."""
+    ranges = (
+        (0x0900, 0x097F, "Noto Sans Devanagari"),
+        (0x0B80, 0x0BFF, "Noto Sans Tamil"),
+        (0x0C00, 0x0C7F, "Noto Sans Telugu"),
+        (0x0C80, 0x0CFF, "Noto Sans Kannada"),
+        (0x0D00, 0x0D7F, "Noto Sans Malayalam"),
+    )
+    counts = [(sum(start <= ord(ch) <= end for ch in text), font) for start, end, font in ranges]
+    count, font = max(counts)
+    return font if count else "Arial"
+
+
 def _base_font_size(height: int) -> int:
     return max(24, min(96, round(height * 0.036)))
 
@@ -88,6 +102,8 @@ def _cue_override(
 
     position = str(style.get("vertical_position") or "default").lower()
     y_ratio = {
+        "voiceover_label": 0.08,
+        "top": 0.19,
         "higher": 0.76,
         "default": 0.86,
         "lower": 0.92,
@@ -129,16 +145,17 @@ def _cue_override(
 def build_ass_document(plan: RenderPlan) -> str:
     """Return a complete ASS document honoring supported ProjectState caption styles."""
     base_size = _base_font_size(plan.height)
+    side_margin = max(8, round(plan.width * 0.07))
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {plan.width}
 PlayResY: {plan.height}
-WrapStyle: 2
+WrapStyle: 0
 ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Arial,{base_size},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,2,0,2,40,40,80,1
+Style: Default,Arial,{base_size},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,2,0,2,{side_margin},{side_margin},80,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -159,6 +176,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             height=plan.height,
             cue_duration_ms=max(1, round(duration_sec * 1000)),
         )
+        font = _caption_font(cue.text)
+        override = override[:-1] + f"\\fn{font}" + "}"
         text = _escape_ass_text(cue.text)
         lines.append(
             "Dialogue: 0,"

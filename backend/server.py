@@ -31,6 +31,7 @@ from routers.render import router as render_router
 from routers.retrieval import router as retrieval_router
 from routers.projects import router as projects_router
 from routers.users import router as users_router
+from routers.voice_instructions import router as voice_instructions_router
 from services.storage import get_storage
 
 logging.basicConfig(
@@ -116,6 +117,7 @@ api_v1 = APIRouter(prefix="/api/v1")
 
 api_v1.include_router(auth_router)
 api_v1.include_router(users_router)
+api_v1.include_router(voice_instructions_router)
 api_v1.include_router(projects_router)
 api_v1.include_router(creator_memory_router)
 api_v1.include_router(project_state_router)

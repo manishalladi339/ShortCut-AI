@@ -25,7 +25,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "20.19"
+          node-version: "22"
 
       - name: Enable Yarn
         run: corepack enable
@@ -33,7 +33,7 @@ jobs:
       - name: Start API and MongoDB
         env:
           OPENAI_API_KEY: ""
-        run: docker compose up -d --build mongo api
+        run: docker compose up -d --build mongo api media-worker render-worker
 
       - name: Wait for API
         run: |
@@ -63,7 +63,7 @@ jobs:
       - name: Serve web app
         working-directory: frontend
         run: |
-          python3 -m http.server 8081 --directory dist > /tmp/shortcut-web.log 2>&1 &
+          python3 scripts/serve-web.py --directory dist --port 8081 > /tmp/shortcut-web.log 2>&1 &
           for i in {1..30}; do
             if curl --fail --silent http://localhost:8081 >/dev/null; then
               exit 0
@@ -73,6 +73,13 @@ jobs:
           cat /tmp/shortcut-web.log
           exit 1
 
+      - name: Generate short synthetic video fixtures
+        run: |
+          mkdir -p frontend/e2e-fixtures
+          for color in blue red; do
+            docker compose exec -T api ffmpeg -hide_banner -loglevel error -y -f lavfi -i "color=c=${color}:s=180x320:r=24:d=2" -c:v libx264 -pix_fmt yuv420p /tmp/${color}.mp4
+            docker compose exec -T api cat /tmp/${color}.mp4 > frontend/e2e-fixtures/${color}.mp4
+          done
       - name: Run browser smoke
         working-directory: frontend
         env:
@@ -81,7 +88,7 @@ jobs:
 
       - name: Show backend logs on failure
         if: failure()
-        run: docker compose logs --no-color mongo api
+        run: docker compose logs --no-color mongo api media-worker render-worker
 
       - name: Stop services
         if: always()

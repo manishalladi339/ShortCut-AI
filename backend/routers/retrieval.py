@@ -13,6 +13,9 @@ from models.retrieval import (
 )
 from services.broll_planning import rank_broll_candidates
 from services.embeddings import get_embedding_provider
+from services.ai_meter import project_ai_scope
+from services.project_intelligence import latest_records_per_asset
+from services.broll_planning import build_visual_candidates
 from services.semantic_search import rank_units
 
 router = APIRouter(prefix="/projects", tags=["retrieval"])
@@ -78,7 +81,8 @@ async def search_project_media(
     if not candidates:
         return SemanticSearchOut(query=body.query, model=settings.EMBEDDING_MODEL, hits=[])
 
-    query_vector = (await get_embedding_provider().embed([body.query]))[0]
+    with project_ai_scope(user["id"], project_id):
+        query_vector = (await get_embedding_provider().embed([body.query]))[0]
     hits = rank_units(
         query_vector,
         candidates,
@@ -102,40 +106,17 @@ async def search_project_visuals(
             "project_id": project_id,
             "user_id": user["id"],
             "status": "completed",
+            "embedding_model": settings.EMBEDDING_MODEL,
         },
-        {"_id": 0, "id": 1, "asset_id": 1, "visual_observations": 1},
+        {"_id": 0, "id": 1, "asset_id": 1, "visual_observations": 1, "visual_vectors": 1, "created_at": 1},
     ).to_list(500)
 
-    raw: list[dict] = []
-    descriptions: list[str] = []
-    for record in records:
-        for observation in record.get("visual_observations") or []:
-            description = str(observation.get("description") or "").strip()
-            if not description:
-                continue
-            raw.append(
-                {
-                    "asset_id": record["asset_id"],
-                    "intelligence_id": record["id"],
-                    "observation_index": int(observation.get("index") or 0),
-                    "time": float(observation.get("time") or 0.0),
-                    "description": description,
-                    "shot_type": str(observation.get("shot_type") or "unknown"),
-                    "visible_objects": observation.get("visible_objects") or [],
-                    "text_on_screen": observation.get("text_on_screen"),
-                }
-            )
-            descriptions.append(description)
-
-    if not raw:
+    candidates = [candidate for record in latest_records_per_asset(records)
+                  for candidate in build_visual_candidates(record)]
+    if not candidates:
         return VisualSearchOut(query=body.query, model=settings.EMBEDDING_MODEL, hits=[])
-
-    vectors = await get_embedding_provider().embed([body.query, *descriptions])
-    query_vector, observation_vectors = vectors[0], vectors[1:]
-    candidates = [
-        item | {"vector": vector}
-        for item, vector in zip(raw, observation_vectors)
-    ]
+    with project_ai_scope(user["id"], project_id):
+        query_vector = (await get_embedding_provider().embed([body.query]))[0]
     ranked = rank_broll_candidates(
         candidates,
         objective_vector=query_vector,

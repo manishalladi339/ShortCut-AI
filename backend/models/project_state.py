@@ -137,6 +137,7 @@ class Sequence(BaseModel):
     timebase: Timebase = Field(default_factory=Timebase)
     tracks: list[Track] = Field(default_factory=list)
     captions: list[CaptionCue] = Field(default_factory=list)
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def ids_unique(self) -> "Sequence":
@@ -169,6 +170,11 @@ class ProjectStateDocument(BaseModel):
         if self.active_sequence_id not in ids:
             raise ValueError("active_sequence_id must reference an existing sequence")
         return self
+
+
+class QuickCutRequest(BaseModel):
+    expected_version: int = Field(ge=1)
+    asset_ids: list[str] = Field(min_length=1, max_length=100)
 
 
 class ProjectStateReplace(BaseModel):

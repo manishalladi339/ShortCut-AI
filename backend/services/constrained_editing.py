@@ -7,6 +7,7 @@ global ripple semantics so synchronized timeline content cannot silently drift.
 from __future__ import annotations
 
 import re
+import math
 import uuid
 from copy import deepcopy
 from typing import Any
@@ -94,39 +95,53 @@ def _derive_scope(
     total_sec = max(0.1, _timeline_end_ticks(sequence) / tps)
     lowered = instruction.lower()
 
+    def bounded(start, end):
+        if not all(math.isfinite(v) for v in (start,end)) or start < 0 or end <= start or start >= total_sec:
+            raise ValueError("The requested time range is invalid or outside this video.")
+        return start, min(end,total_sec)
+
     if explicit_start_sec is not None or explicit_end_sec is not None:
-        start = min(max(0.0, float(explicit_start_sec or 0.0)), max(0.0, total_sec - 0.001))
-        requested_end = float(explicit_end_sec if explicit_end_sec is not None else total_sec)
-        end = min(max(start + 0.001, requested_end), total_sec)
-        return start, end
+        return bounded(float(explicit_start_sec or 0.0),
+                       float(explicit_end_sec if explicit_end_sec is not None else total_sec))
 
-    first_match = re.search(
-        r"(?:first|opening|intro(?:duction)?)\s+"
-        r"(\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|"
-        r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|"
-        r"nineteen|twenty)\s*(?:s|sec|secs|seconds?)",
-        lowered,
-    )
-    if first_match:
-        return 0.0, min(total_sec, _duration_token_value(first_match.group(1)))
+    # Recognize explicit clock/second ranges before any intro/outro defaults.
+    token = r"(?:\d{1,3}:\d{2}(?::\d{2})?|\d+(?:\.\d+)?|" + "|".join(_NUMBER_WORDS) + r")"
+    unit = r"\s*(?:seconds?|secs?|s)?"
+    def seconds(value):
+        if ":" in value:
+            parts = list(map(int,value.split(":")))
+            if any(v >= 60 for v in parts[1:]):
+                raise ValueError("Invalid clock timestamp.")
+            return float(sum(v*60**i for i,v in enumerate(reversed(parts))))
+        return _duration_token_value(value)
 
+    ranges = list(re.finditer(
+        rf"\b(?:from\s+({token}){unit}\s+to\s+({token}){unit}|"
+        rf"between\s+({token}){unit}\s+and\s+({token}){unit})\b",lowered))
+    ranges += list(re.finditer(rf"(?<![\w.])({token}){unit}\s*[-–—]\s*({token}){unit}(?![\w.])",lowered))
+    if len(ranges)>1:
+        raise ValueError("Please request one time range at a time.")
+    if ranges:
+        values=[v for v in ranges[0].groups() if v is not None]
+        return bounded(seconds(values[0]), seconds(values[1]))
+
+    first_last = list(re.finditer(
+        rf"\b(first|opening|intro(?:duction)?|last|final|ending)\s+({token})\s*(?:seconds?|secs?|s)\b",lowered))
+    if len(first_last)>1:
+        raise ValueError("Please request one time range at a time.")
+    if first_last:
+        kind,value=first_last[0].groups()
+        length=seconds(value)
+        return bounded(max(0.,total_sec-length),total_sec) if kind in {"last","final","ending"} else bounded(0.,length)
+
+    # An unresolved local reference is not permission to edit the whole video.
+    if re.search(r"\b(?:between|from|at|after|before)\s+(?:\d|"+ "|".join(_NUMBER_WORDS) +r"\b)",lowered) or re.search(
+            r"\b(?:this|that|the selected|the current)\s+(?:shot|clip|section|part|segment)\b|\b(?:middle|halfway)\b|\b(?:first|last|final)\s+\d",lowered):
+        raise ValueError("Please specify one exact time range, such as from 5 to 10 seconds.")
     if any(term in lowered for term in ("intro", "opening", "beginning")):
         return 0.0, min(total_sec, 10.0)
-
-    last_match = re.search(
-        r"(?:last|final|ending)\s+"
-        r"(\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|"
-        r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|"
-        r"nineteen|twenty)\s*(?:s|sec|secs|seconds?)",
-        lowered,
-    )
-    if last_match:
-        length = _duration_token_value(last_match.group(1))
-        return max(0.0, total_sec - length), total_sec
-
     if any(term in lowered for term in ("ending", "outro", "at the end")):
         return max(0.0, total_sec - 10.0), total_sec
-
     return 0.0, total_sec
 
 
@@ -799,7 +814,8 @@ def _caption_operations(
     captions = [
         cue
         for cue in sequence.get("captions") or []
-        if _contained(
+        if (cue.get("style") or {}).get("source") not in {"generated_overlay","voiceover_disclosure"}
+        and _contained(
             int(cue.get("start") or 0),
             int(cue.get("duration") or 0),
             scope_start,
@@ -1032,18 +1048,35 @@ def _music_operations(
             metadata = clip.get("metadata") or {}
             if not metadata.get("music_bed"):
                 continue
-            if not _contained(
-                int(clip.get("timeline_start") or 0),
-                int(clip.get("duration") or 0),
-                scope_start,
-                scope_end,
-            ):
+            start=int(clip.get("timeline_start") or 0)
+            end=start+int(clip.get("duration") or 0)
+            if start>=scope_end or end<=scope_start:
                 continue
+            contained=_contained(start,end-start,scope_start,scope_end)
             payload = {
                 "sequence_id": sequence["id"],
                 "track_id": track["id"],
                 "clip_id": clip["id"],
             }
+            if not contained:
+                if mode=="remove_music":
+                    # A partial removal is intentionally a mute rather than
+                    # destructive deletion: retain the source and timing.
+                    volume=0.
+                elif mode=="mute_music":
+                    volume=0.
+                elif mode=="lower_music":
+                    volume=max(0.,round(float(clip.get("volume",1.))*.5,4))
+                else:
+                    volume=min(4.,round(float(clip.get("volume",1.))*1.25,4))
+                lo,hi=max(start,scope_start),min(end,scope_end)
+                # Never restart a fade midway or duplicate its transition.
+                if start<lo<start+int((clip.get("transition_in") or {}).get("duration") or 0) or end-int((clip.get("transition_out") or {}).get("duration") or 0)<hi<end:
+                    raise ValueError("The requested music scope crosses an existing fade. Choose a boundary outside the fade.")
+                operations.append(_operation(operation="scope_music_volume",component="music",
+                    payload={**payload,"scope_start":lo,"scope_end":hi,"volume":volume},
+                    reason="Adjust only the requested interval of the music bed, preserving all other source ranges."))
+                continue
             if mode == "remove_music":
                 operations.append(
                     _operation(
@@ -1072,6 +1105,36 @@ def _music_operations(
     return [mode], operations
 
 
+def _multi_caption_scope(instruction, sequence, explicit_start_sec, explicit_end_sec):
+    """Recognize one repeated caption action over disjoint numeric intervals.
+
+    Other compound edits must be requested separately. This narrow grammar
+    prevents an action in one interval being silently applied to another.
+    """
+    if explicit_start_sec is not None or explicit_end_sec is not None:
+        return None
+    number=r"\d+(?:\.\d+)?"
+    interval=rf"(?:from\s+{number}\s+to\s+{number}|{number}\s*[-–—]\s*{number})\s*(?:seconds?|secs?|s)?"
+    pattern=(r"(?P<action>make\s+(?:the\s+)?(?:captions|subtitles)\s+(?:smaller|larger|bigger|pop|static|bold|simple|minimal)"
+             r"|(?:remove|hide|delete)\s+(?:the\s+)?(?:captions|subtitles))"
+             rf"\s+(?:in\s+)?(?P<ranges>{interval}(?:\s*(?:,\s*|\s+and\s+){interval}){{1,7}})")
+    match=re.fullmatch(pattern,instruction.strip().lower())
+    if not match:
+        return None
+    total=_timeline_end_ticks(sequence)/_ticks_per_second(sequence)
+    ranges=[]
+    for item in re.finditer(interval,match["ranges"]):
+        nums=re.findall(number,item.group())
+        start,end=map(float,nums)
+        if not 0<=start<end<=total:
+            raise ValueError("A requested caption interval is invalid or outside this video.")
+        ranges.append((start,end))
+    ranges.sort()
+    if any(a[1]>b[0] for a,b in zip(ranges,ranges[1:])):
+        raise ValueError("Caption intervals must not overlap.")
+    return match["action"],ranges
+
+
 def build_constrained_proposal(
     *,
     project_id: str,
@@ -1083,36 +1146,61 @@ def build_constrained_proposal(
     additional_intents: list[str] | None = None,
     additional_operations: list[dict] | None = None,
 ) -> dict:
+    # A keyword parser must never turn "don't remove captions" into
+    # permission to remove them. The language adapter should resolve clear
+    # positive edits separately; ambiguous negated mutations fail closed.
+    if re.search(r"\b(?:do\s+not|don['’]t|never|must\s+not)\s+(?:remove|delete|hide|cut|mute|silence|lower|raise|reduce|increase|speed|change|replace|add|make|move|fade|zoom|pan)\b", instruction.lower()):
+        raise ValueError("Please describe the change you want to apply; no negated edit was applied.")
+    if re.search(r"\b(?:voiceover|voice-over|narration)\b",instruction.lower()) and not re.fullmatch(
+        r"translate captions to (?:en|hi|te|ta|kn|ml|original)(?: from [\d.]+ to [\d.]+ seconds)?",instruction.strip().lower()):
+        # The dedicated reviewed narration path handles valid additions;
+        # do not partly apply unsupported compound narration requests.
+        if re.search(r"\b(?:add|generate|create|replace|remove|delete|mute)\b.{0,60}\b(?:voiceover|voice-over|narration)\b",instruction.lower()):
+            raise ValueError("Request narration separately; use a supported whole-reel voiceover command.")
     sequence = _active_sequence(state)
     tps = _ticks_per_second(sequence)
-    start_sec, end_sec = _derive_scope(
-        instruction=instruction,
-        sequence=sequence,
-        explicit_start_sec=scope_start_sec,
-        explicit_end_sec=scope_end_sec,
-    )
-    scope_start = round(start_sec * tps)
-    scope_end = max(scope_start + 1, round(end_sec * tps))
-
+    if instruction.strip().lower() in {"create new variant","make a completely new variant while preserving this reel"}:
+        if scope_start_sec is not None or scope_end_sec is not None or additional_operations or additional_intents:
+            raise ValueError("Create a variant separately from other timeline edits.")
+        if len(state["sequences"])>=20:
+            raise ValueError("This project already has the maximum 20 drafts.")
+        if not any(track.get("kind")=="video" and track.get("clips") for track in sequence.get("tracks",[])):
+            raise ValueError("Create your first edit before making a variant.")
+        return {
+            "project_id":project_id,"user_id":user_id,"project_state_version":int(state["version"]),
+            "status":"proposed","instruction":instruction.strip(),"interpreted_intents":["create_variant"],
+            "scope_start_sec":0.,"scope_end_sec":max(.001,_timeline_end_ticks(sequence)/tps),
+            "preserve_rules":["Keep every existing sequence and source unchanged."],
+            "summary":"Create an independent empty draft using the same original footage. Choose a new creative brief after applying.",
+            "operations":[_operation(operation="create_variant",component="story",
+                payload={"sequence_id":sequence["id"],"variant_id":str(uuid.uuid4())},
+                reason="Keep the original edit and its approval intact; plan the alternate edit in its own draft.")],
+        }
+    multi=_multi_caption_scope(instruction,sequence,scope_start_sec,scope_end_sec)
     intents: list[str] = []
     operations: list[dict] = []
-    for planner in (
-        pacing_operations,
-        _speaker_removal_operations,
-        _motion_operations,
-        _transition_operations,
-        _caption_operations,
-        _broll_operations,
-        _music_operations,
-    ):
-        next_intents, next_operations = planner(
-            instruction=instruction,
-            sequence=sequence,
-            scope_start=scope_start,
-            scope_end=scope_end,
-        )
-        intents.extend(next_intents)
-        operations.extend(next_operations)
+    if multi:
+        action,ranges=multi
+        start_sec,end_sec=ranges[0][0],ranges[-1][1]
+        if additional_intents or additional_operations:
+            raise ValueError("Request other edits separately from multi-range caption changes.")
+        for start,end in ranges:
+            next_intents,next_operations=_caption_operations(instruction=action,sequence=sequence,
+                scope_start=round(start*tps),scope_end=round(end*tps))
+            intents.extend(i for i in next_intents if i not in intents)
+            operations.extend(next_operations)
+    else:
+        start_sec, end_sec = _derive_scope(
+            instruction=instruction, sequence=sequence,
+            explicit_start_sec=scope_start_sec, explicit_end_sec=scope_end_sec)
+        scope_start = round(start_sec * tps)
+        scope_end = max(scope_start + 1, round(end_sec * tps))
+        for planner in (pacing_operations,_speaker_removal_operations,_motion_operations,
+                        _transition_operations,_caption_operations,_broll_operations,_music_operations):
+            next_intents,next_operations=planner(instruction=instruction,sequence=sequence,
+                scope_start=scope_start,scope_end=scope_end)
+            intents.extend(next_intents)
+            operations.extend(next_operations)
 
     intents.extend(additional_intents or [])
     operations.extend(additional_operations or [])
@@ -1160,9 +1248,8 @@ def build_constrained_proposal(
         for component in ("primary story clips", "captions", "B-roll", "music")
         if component not in {touched_labels.get(value, value) for value in touched}
     ]
-    preserve_rules = [
-        f"Preserve all timeline content outside {start_sec:.2f}s–{end_sec:.2f}s.",
-    ]
+    scope_label=", ".join(f"{a:.2f}s–{b:.2f}s" for a,b in ranges) if multi else f"{start_sec:.2f}s–{end_sec:.2f}s"
+    preserve_rules = [f"Preserve all timeline content outside the requested interval(s): {scope_label}."]
     if structural:
         preserve_rules.append(
             "Ripple synchronized timeline items globally while preserving retained "
@@ -1192,7 +1279,7 @@ def build_constrained_proposal(
             f"Proposed {len(operations)} localized change"
             f"{'' if len(operations) == 1 else 's'} to "
             + ", ".join(touched)
-            + f" between {start_sec:.2f}s and {end_sec:.2f}s."
+            + f" in {scope_label}."
         ),
         "operations": operations,
     }
@@ -1217,6 +1304,33 @@ def apply_constrained_operations(
 
         op = operation.get("operation")
         component = operation.get("component")
+
+        if op == "add_reviewed_voiceover":
+            if component!="narration" or len(operations)!=1:
+                raise ValueError("Narration and its disclosure must be applied together.")
+            from services.voiceover_revision import apply_voiceover_revision
+            apply_voiceover_revision(sequence,payload)
+            continue
+
+        if op == "create_variant":
+            if component!="story" or len(operations)!=1 or set(payload)!={"sequence_id","variant_id"}:
+                raise ValueError("Invalid variant operation")
+            new_id=str(payload["variant_id"])
+            if not new_id or len(new_id)>120 or new_id in sequence_by_id or len(candidate["sequences"])>=20:
+                raise ValueError("Variant is no longer available")
+            if not any(track.get("kind")=="video" and track.get("clips") for track in sequence.get("tracks",[])):
+                raise ValueError("Original edit is empty")
+            variant={
+                "id":new_id,"name":f"Variant {len(candidate['sequences'])}",
+                "width":sequence["width"],"height":sequence["height"],
+                "timebase":deepcopy(sequence["timebase"]),
+                "tracks":[{"id":str(uuid.uuid4()),"kind":kind,"name":name,"clips":[]}
+                          for kind,name in (("video","Video 1"),("overlay","Overlays"),("audio","Audio 1"),("caption","Captions"))],
+                "captions":[],"metadata":{"variant_of":sequence["id"]},
+            }
+            candidate["sequences"].append(variant)
+            candidate["active_sequence_id"]=new_id
+            continue
 
         if op == "set_clip_transition":
             if component not in {"story", "broll"}:
@@ -1258,8 +1372,12 @@ def apply_constrained_operations(
                 raise ValueError("Transition proposal contains unsupported properties")
             if "transition_in" in payload:
                 clip["transition_in"] = deepcopy(payload["transition_in"])
+                for key in ("reference_visual_only_fade_in","reference_fade_in_sec","reference_internal_dip_in"):
+                    clip.get("metadata",{}).pop(key,None)
             if "transition_out" in payload:
                 clip["transition_out"] = deepcopy(payload["transition_out"])
+                for key in ("reference_visual_only_fade_out","reference_fade_out_sec","reference_internal_dip_out"):
+                    clip.get("metadata",{}).pop(key,None)
             continue
 
         if op == "set_motion_keyframes":
@@ -1395,6 +1513,31 @@ def apply_constrained_operations(
                 raise ValueError("QA repair target caption no longer exists")
 
             replacements = deepcopy(payload.get("replacements") or [])
+            from services.caption_qa_policy import can_retime,caption_lane,measured_long_caption_parts
+            cue_style=cue.get("style") or {}
+            if not can_retime(cue_style):
+                lane=caption_lane(cue_style)
+                previous_end=max((int(other["start"])+int(other["duration"])
+                    for other in sequence.get("captions",[]) if other["id"]!=cue["id"]
+                    and (other["start"],other["id"])<(cue["start"],cue["id"])
+                    and caption_lane(other.get("style"))==lane),default=-1)
+                visual_end=max((c["timeline_start"]+c["duration"] for t in sequence.get("tracks",[])
+                    if t["kind"]=="video" and not t.get("muted") for c in t.get("clips",[])
+                    if c.get("enabled",True)),default=0)
+                expected=measured_long_caption_parts(cue,previous_end=previous_end,visual_end=visual_end)
+                actual=[{"start":item.get("start"),"duration":item.get("duration"),"text":item.get("text"),
+                    "measured_word_spans":(item.get("style") or {}).get("measured_word_spans")} for item in replacements]
+                if not expected or actual!=expected or payload.get("qa_issue_codes")!=["captions.long_text"]:
+                    raise ValueError("Measured caption repair must follow the stored word timing exactly.")
+                for item,part in zip(replacements,expected):
+                    style={**cue_style,"measured_word_spans":part["measured_word_spans"],"original_text":part["text"],
+                        "qa_repaired":True,"qa_source_export_id":payload["source_export_id"],
+                        "qa_issue_codes":["captions.long_text"]}
+                    if cue_style.get("source")=="narration_transcript":
+                        style["narration_relative_start"]=cue_style["narration_relative_start"]+part["start"]-cue["start"]
+                        style["narration_duration"]=part["duration"]
+                    if item.get("style")!=style:
+                        raise ValueError("Measured caption repair cannot alter caption provenance or style.")
             if not replacements:
                 raise ValueError("QA caption repair contains no replacement cues")
             ids = [str(item.get("id") or "") for item in replacements]
@@ -1437,7 +1580,7 @@ def apply_constrained_operations(
             )
             continue
 
-        if op in {"update_caption", "remove_caption"}:
+        if op in {"update_caption", "remove_caption", "translate_caption"}:
             if component != "captions":
                 raise ValueError("Caption operation has invalid component")
             caption_id = str(payload.get("caption_id") or "")
@@ -1451,18 +1594,28 @@ def apply_constrained_operations(
             )
             if not cue:
                 raise ValueError("Proposal target caption no longer exists")
+            if (cue.get("style") or {}).get("source") == "voiceover_disclosure":
+                raise ValueError("The synthetic narration disclosure must remain visible.")
             if op == "remove_caption":
                 sequence["captions"] = [
                     item
                     for item in sequence.get("captions") or []
                     if item.get("id") != caption_id
                 ]
+            elif op == "translate_caption":
+                if str(cue.get("text")) != payload.get("expected_text"):
+                    raise ValueError("Caption changed after translation was proposed")
+                text = payload.get("text")
+                if not isinstance(text, str) or not text.strip() or len(text) > 500:
+                    raise ValueError("Invalid translated caption")
+                cue["text"] = text
+                cue["style"] = {**(cue.get("style") or {}), **(payload.get("style") or {})}
             else:
                 style = payload.get("style") or {}
                 cue["style"] = {**(cue.get("style") or {}), **style}
             continue
 
-        if op not in {"remove_clip", "set_clip_properties"}:
+        if op not in {"remove_clip", "set_clip_properties", "scope_music_volume"}:
             raise ValueError("Proposal contains unsupported mutation")
 
         track = next(
@@ -1498,7 +1651,39 @@ def apply_constrained_operations(
         if component == "music" and not metadata.get("music_bed"):
             raise ValueError("Proposal cannot mutate non-music audio")
 
-        if op == "remove_clip":
+        if op == "scope_music_volume":
+            if component!="music" or set(payload)!={"sequence_id","track_id","clip_id","scope_start","scope_end","volume"}:
+                raise ValueError("Invalid scoped music operation")
+            start=int(clip["timeline_start"])
+            end=start+int(clip["duration"])
+            lo,hi=int(payload["scope_start"]),int(payload["scope_end"])
+            volume=float(payload["volume"])
+            if not start<=lo<hi<=end or not math.isfinite(volume) or not 0<=volume<=4:
+                raise ValueError("Invalid scoped music bounds or volume")
+            source_start=int(clip["source_start"])
+            source_duration=int(clip["source_duration"])
+            fade_in=int((clip.get("transition_in") or {}).get("duration") or 0)
+            fade_out=int((clip.get("transition_out") or {}).get("duration") or 0)
+            boundaries=sorted({start,lo,hi,end})
+            if any(start<b<start+fade_in or end-fade_out<b<end for b in boundaries[1:-1]):
+                raise ValueError("A music split would cross an existing fade")
+            pieces=[]
+            for index,(a,b) in enumerate(zip(boundaries,boundaries[1:])):
+                sa=source_start+round(source_duration*(a-start)/(end-start))
+                sb=source_start+round(source_duration*(b-start)/(end-start))
+                if sb<=sa:
+                    raise ValueError("Music scope is too short to split safely")
+                piece=deepcopy(clip)
+                piece.update(id=f"{clip_id}-scope-{uuid.uuid4().hex}",timeline_start=a,duration=b-a,
+                             source_start=sa,source_duration=sb-sa,playback_rate=(sb-sa)/(b-a),
+                             transition_in=clip.get("transition_in") if index==0 else None,
+                             transition_out=clip.get("transition_out") if b==end else None)
+                if lo<=a and b<=hi:
+                    piece["volume"]=volume
+                pieces.append(piece)
+            track["clips"]=[piece for item in track.get("clips") or []
+                             for piece in (pieces if item["id"]==clip_id else [item])]
+        elif op == "remove_clip":
             track["clips"] = [
                 item for item in track.get("clips") or [] if item.get("id") != clip_id
             ]

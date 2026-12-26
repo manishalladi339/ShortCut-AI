@@ -23,6 +23,7 @@ from services.media_derivatives import MediaDerivativeError, generate as generat
 from services.media_probe import MediaProbeError, probe
 from services.storage import get_storage, materialize
 from services.usage_limits import validate_media_duration
+from services.video_color import source_color_error
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s :: %(message)s")
 logger = logging.getLogger("shortcut.media-worker")
@@ -139,11 +140,20 @@ async def process_one() -> bool:
                 )
             except ValueError as exc:
                 raise MediaProbeError(str(exc)) from exc
+            if asset.get("purpose") == "reference":
+                duration = float(metadata.get("duration_sec") or 0)
+                if not 1 <= duration <= 90 or not metadata.get("width") or not metadata.get("height"):
+                    raise MediaProbeError("Reference beta requires a 1–90 second video")
+            if asset.get("purpose")!="reference":
+                color_error=source_color_error(asset.get("kind"),metadata)
+                if color_error:
+                    raise MediaProbeError(color_error)
             await _progress(job, 45)
-            derivatives = generate_derivatives(
+            derivatives = {} if asset.get("purpose") == "reference" else generate_derivatives(
                 source_path=local_path,
                 asset=asset,
                 storage=get_storage(),
+                metadata=metadata,
             )
 
         await _progress(job, 80)

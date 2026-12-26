@@ -5,6 +5,7 @@ export interface HighlightCandidate {
   asset_id: string;
   intelligence_id: string;
   unit_index: number;
+  source_kind?: "transcript" | "visual";
   start: number;
   end: number;
   text: string;
@@ -59,6 +60,9 @@ export interface AIEditPlan {
   creator_memory_confidence: Record<string, number>;
   creator_memory_evidence_count: number;
   audience_profile: Record<string, any>;
+  reference_style?: Record<string, unknown>;
+  output_languages?: OutputLanguagePreferences;
+  output_copy?: Record<string, any>;
   narrative_summary: string;
   caption_suggestion: string;
   cta_suggestion: string;
@@ -76,11 +80,37 @@ export interface AIEditPlan {
   skipped_operation_ids: string[];
 }
 
+export type OutputLanguage = "en" | "hi" | "te" | "ta" | "kn" | "ml";
+export interface OutputLanguagePreferences {
+  caption_language?: OutputLanguage | "original";
+  caption_source?: "auto" | "source" | "narration";
+  caption_granularity?: "phrase" | "word";
+  overlay_language?: OutputLanguage | null;
+  overlay_request?: string | null;
+  overlay_text?: string | null;
+  voiceover_language?: OutputLanguage | null;
+  voiceover_tone?: "natural" | "energetic" | "calm" | "professional";
+  original_audio?: "preserve" | "duck" | "mute";
+}
+
 export interface CreateAIEditPlanPayload {
+  reference_asset_id?: string;
+  reference_asset_ids?: string[];
+  reference_color_grading?: boolean;
+  audio_cleanup?: "off" | "light" | "strong";
+  story_strategy?: "auto" | "speech" | "process";
+  reel_count?: number;
+  output_languages?: OutputLanguagePreferences;
   objective?: string;
+  locale?: "en" | "hi" | "te" | "ta" | "kn" | "ml";
   target_audience?: string;
   director_mode?: "standard" | "multi_asset";
   target_duration_sec?: number;
+  exact_duration?: boolean;
+  preserve_all_source?: boolean;
+  required_visual_action?: string;
+  duration_explicit?: boolean;
+  exact_cut_count?: number | null;
   max_clips?: number;
   min_source_assets?: number;
   max_source_share?: number;

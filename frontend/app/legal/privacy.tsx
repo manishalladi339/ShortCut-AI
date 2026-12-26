@@ -7,7 +7,7 @@ const sections = [
   },
   {
     heading: "How media and AI are used",
-    body: "Uploaded media is processed to provide editing features such as transcription, visual analysis, retrieval, planning and rendering. Configured AI providers may receive the minimum content needed for those features. ShortCut AI does not use a creator's private media for advertising.",
+    body: "Uploaded media is processed to provide editing features such as transcription, visual analysis, retrieval, planning and rendering. With your explicit AI processing permission, OpenAI receives selected audio, video frames, transcripts and instructions needed for AI features. You can withdraw that permission from Account to block new provider requests. Revocation does not undo processing already completed. Quick Cut and existing exports remain available. ShortCut AI does not use a creator's private media for advertising.",
   },
   {
     heading: "Storage and security",

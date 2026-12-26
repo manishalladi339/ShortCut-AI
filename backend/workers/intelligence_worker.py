@@ -13,17 +13,19 @@ from db.mongo import close as close_mongo
 from db.mongo import get_db
 from models.job import JobStatus, JobType
 from services import job_service
-from services.audio_extract import extract_mono_16k
+from services.audio_extract import extract_mono_16k, has_audio_stream, is_digital_silence
+from services.ai_meter import project_ai_scope
+from services.analysis_cache import AnalysisCache, analysis_signature
 from services.broll_planning import visual_text
 from services.beat_detection import estimate_beat_grid
 from services.embeddings import get_embedding_provider
-from services.frame_sampler import extract_frames
+from services.frame_sampler import extract_frames, extract_still_frame
 from services.scene_detection import detect_scenes
 from services.rhythm_detection import RhythmDetectionError, detect_rhythm_events
 from services.silence_detection import SilenceDetectionError, detect_silences
 from services.semantic_units import build_semantic_units
 from services.storage import materialize
-from services.transcription import get_transcription_provider
+from services.transcription import transcribe_complete_audio
 from services.vision import get_vision_provider
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s :: %(message)s")
@@ -160,6 +162,8 @@ async def process_one() -> bool:
         return False
     db = get_db()
     intelligence_id = job.get("payload", {}).get("intelligence_id")
+    scope = project_ai_scope(job['user_id'], job.get('project_id'))
+    scope.__enter__()
     try:
         record = await db.media_intelligence.find_one({"id": intelligence_id, "user_id": job["user_id"]}, {"_id": 0})
         asset = await db.assets.find_one({"id": job["asset_id"], "user_id": job["user_id"]}, {"_id": 0})
@@ -169,40 +173,33 @@ async def process_one() -> bool:
             return True
         await db.media_intelligence.update_one({"id": intelligence_id}, {"$set": {"status": "running", "updated_at": utc_now()}})
 
+        cache = AnalysisCache(asset, job['user_id'])
         with TemporaryDirectory(prefix="shortcut-intelligence-") as tmp:
             root = Path(tmp)
             suffix = Path(asset["filename"]).suffix
             with materialize(asset["storage_key"], suffix=suffix) as source:
                 audio = root / "speech.wav"
                 await _progress(job, 15)
-                extract_mono_16k(source, audio)
-                await _progress(job, 25)
-                try:
-                    silences = detect_silences(
-                        audio,
-                        duration_sec=asset.get("duration_sec"),
-                    )
-                except SilenceDetectionError as exc:
-                    logger.warning(
-                        "silence detection skipped for asset %s: %s",
-                        asset["id"],
-                        exc,
-                    )
-                    silences = []
-                try:
-                    rhythm_events = detect_rhythm_events(audio)
-                except RhythmDetectionError as exc:
-                    logger.warning(
-                        "rhythm detection skipped for asset %s: %s",
-                        asset["id"],
-                        exc,
-                    )
-                    rhythm_events = []
-                beat_grid = estimate_beat_grid(
-                    [event["time"] for event in rhythm_events]
-                )
-                await _progress(job, 40)
-                transcript = await get_transcription_provider().transcribe(audio)
+                silences, rhythm_events, beat_grid = [], [], None
+                transcript = {"text": "", "words": [], "segments": [], "provider": "no_speech"}
+                if asset['kind'] != 'image' and has_audio_stream(source):
+                    extract_mono_16k(source, audio)
+                    await _progress(job, 25)
+                    if not is_digital_silence(audio):
+                        try:
+                            silences = detect_silences(audio, duration_sec=asset.get("duration_sec"))
+                        except SilenceDetectionError as exc:
+                            logger.warning("silence detection skipped: %s", exc)
+                        try:
+                            rhythm_events = detect_rhythm_events(audio)
+                        except RhythmDetectionError as exc:
+                            logger.warning("rhythm detection skipped: %s", exc)
+                        beat_grid = estimate_beat_grid([event["time"] for event in rhythm_events])
+                        await _progress(job, 40)
+                        async def chunk_progress(index, count):
+                            await _progress(job, 40 + min(14, int(14 * index / max(count, 1))))
+                        transcript = await cache.run('transcript', lambda: transcribe_complete_audio(
+                            audio, cache=cache, silences=silences, progress=chunk_progress))
                 scenes, visual_observations = [], []
                 if asset["kind"] == "video":
                     await _progress(job, 55)
@@ -210,23 +207,38 @@ async def process_one() -> bool:
                     await _progress(job, 65)
                     frames = extract_frames(source, root / "frames", scenes=scenes, duration_sec=asset.get("duration_sec"), max_frames=settings.MAX_VISION_FRAMES)
                     if frames:
-                        visual_observations = await get_vision_provider().analyze_frames(frames)
+                        visual_observations = await cache.run('vision', lambda: get_vision_provider().analyze_frames(frames))
+                elif asset['kind'] == 'image':
+                    await _progress(job, 65)
+                    frames = extract_still_frame(source, root / 'frames')
+                    visual_observations = await cache.run('vision', lambda: get_vision_provider().analyze_frames(frames))
 
         words = _normalize_words(transcript.get("words") or [])
         segments = _normalize_segments(transcript.get("segments") or [])
         semantic_units = build_semantic_units(segments=segments, scenes=scenes, split_on_speaker=True)
         await _progress(job, 80)
         embedder = get_embedding_provider()
-        semantic_vectors = await embedder.embed([unit["text"] for unit in semantic_units]) if semantic_units else []
+        async def embed_units():
+            vectors = []
+            for start in range(0, len(semantic_units), 64):
+                await _progress(job, 80 + min(13, int(13 * start / max(1, len(semantic_units)))))
+                texts = [unit["text"] for unit in semantic_units[start:start+64]]
+                batch = await cache.run(f"semantic_vectors_batch_{start}", lambda: embedder.embed(texts))
+                vectors.extend(batch)
+            return vectors
+        semantic_vectors = await cache.run("semantic_vectors", embed_units) if semantic_units else []
+        visual_observations = [item for item in visual_observations if visual_text(item)]
         visual_texts = [visual_text(item) for item in visual_observations]
-        visual_vectors = await embedder.embed(visual_texts) if visual_texts else []
+        visual_vectors = await cache.run("visual_vectors", lambda: embedder.embed(visual_texts)) if visual_texts else []
 
         result = {
+            "analysis_signature": analysis_signature(asset),
             "language": transcript.get("language"), "transcript_text": str(transcript.get("text") or "").strip(),
             "words": words, "segments": segments, "speakers": transcript.get("speakers") or [], "diarized": bool(transcript.get("diarized")),
             "scenes": scenes, "silences": silences, "rhythm_events": rhythm_events, "beat_grid": beat_grid, "visual_observations": visual_observations, "visual_vectors": visual_vectors,
             "semantic_units": semantic_units, "semantic_vectors": semantic_vectors, "embedding_model": settings.EMBEDDING_MODEL,
             "provider": transcript.get("provider"), "model": transcript.get("model"),
+            "timing_quality": transcript.get("timing_quality", "no_speech"),
         }
         await _progress(job, 95)
         now = utc_now()
@@ -276,6 +288,8 @@ async def process_one() -> bool:
             )
         logger.exception("media intelligence failed for job %s", job["id"])
         return True
+    finally:
+        scope.__exit__(None, None, None)
 
 
 async def run_forever() -> None:

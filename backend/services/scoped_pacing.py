@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 import uuid
 from copy import deepcopy
@@ -26,17 +27,24 @@ def _retime_factor(instruction: str) -> float | None:
         or re.search(r"\b(?:faster|quicker)\s+(?:pace|pacing)\b", lowered)
         or re.search(r"\btighten\s+(?:the\s+)?(?:pace|pacing)\b", lowered)
     )
-    if not requested:
+    slower = bool(re.search(r"\bslow\s+down\b|\bslow[\s-]motion\b|\bmake\b.+\bslower\b|\bslower\s+(?:pace|pacing)\b",lowered))
+    if requested and slower:
+        raise ValueError("Request either faster or slower pacing, not both.")
+    if not (requested or slower):
         return None
 
-    explicit = re.search(r"\b(1(?:\.\d+)?|2(?:\.0+)?)\s*[x×]\b", lowered)
+    explicit = re.search(r"(?<![\w.])(\d+(?:\.\d+)?|\.\d+)\s*[x×](?!\w)", lowered)
     if explicit:
         factor = float(explicit.group(1))
-        if factor < 1.05 or factor > 1.5:
-            raise ValueError(
-                "Scoped pacing currently supports speed-up factors from 1.05x to 1.50x."
-            )
+        if slower:
+            if not .5<=factor<=.95:
+                raise ValueError("Slow-motion factors must be between 0.50x and 0.95x.")
+        elif not 1.05<=factor<=1.5:
+            raise ValueError("Scoped pacing currently supports speed-up factors from 1.05x to 1.50x.")
         return round(factor, 3)
+
+    if slower:
+        return .5 if "slow motion" in lowered or "slow-motion" in lowered else .85
 
     if re.search(r"\b(?:much|way|significantly)\s+faster\b", lowered):
         return 1.25
@@ -73,13 +81,13 @@ def pacing_operations(
     old_duration = scope_end - scope_start
     new_duration = max(1, round(old_duration / factor))
     removed = old_duration - new_duration
-    if removed <= 0:
-        raise ValueError("Pacing factor does not shorten the requested scope")
+    if removed == 0:
+        raise ValueError("Pacing factor does not change the requested scope")
 
     tps = float((sequence.get("timebase") or {}).get("numerator") or 1000) / float(
         (sequence.get("timebase") or {}).get("denominator") or 1
     )
-    return ["tighten_pacing"], [
+    return ["slow_pacing" if factor<1 else "tighten_pacing"], [
         _operation(
             payload={
                 "sequence_id": sequence["id"],
@@ -92,9 +100,10 @@ def pacing_operations(
                 "primary_clip_ids": [str(clip.get("id") or "") for clip in primary],
             },
             reason=(
-                f"Speed the selected story region from {old_duration / tps:.2f}s "
+                f"Retime the selected story region from {old_duration / tps:.2f}s "
                 f"to {new_duration / tps:.2f}s at {factor:.2f}x and ripple "
-                f"{removed / tps:.2f}s out of synchronized timeline content."
+                f"{abs(removed) / tps:.2f}s {'into' if removed<0 else 'out of'} synchronized timeline content."
+                + (" Overlapping AI B-roll and music are time-stretched too; review before applying." if factor<1 else "")
             ),
         )
     ]
@@ -151,6 +160,8 @@ def _split_and_retime_video_clip(
         boundaries.append(scope_end)
     boundaries.append(end)
     boundaries = sorted(set(boundaries))
+    if len(boundaries)>2 and (clip.get("transform") or {}).get("keyframes"):
+        raise ValueError("A pacing boundary crosses existing motion keyframes. Select the full shot instead.")
 
     source_start = int(clip.get("source_start") or 0)
     source_duration = int(clip.get("source_duration") or duration)
@@ -177,7 +188,7 @@ def _split_and_retime_video_clip(
         new_duration = max(1, new_end - new_start)
         new_rate = seg_source_duration / new_duration
 
-        if new_rate > 8.0:
+        if not .05<new_rate<=8.0:
             raise ValueError(
                 "Scoped pacing would exceed the renderer's maximum playback rate"
             )
@@ -278,7 +289,7 @@ def apply_retime_scope(sequence: dict, payload: dict) -> None:
     factor = float(payload.get("speed_factor") or 0.0)
     if scope_start < 0 or scope_end <= scope_start:
         raise ValueError("Pacing proposal has an invalid scope")
-    if factor < 1.05 or factor > 1.5:
+    if not math.isfinite(factor) or not (.5<=factor<=.95 or 1.05<=factor<=1.5):
         raise ValueError("Pacing proposal has an unsupported speed factor")
 
     expected_ids = {
@@ -320,6 +331,23 @@ def apply_retime_scope(sequence: dict, payload: dict) -> None:
                     )
                 )
             track["clips"] = next_clips
+            continue
+
+        if factor<1:
+            # Do not extend a music/B-roll source range past its actual
+            # media. Stretch retained source pieces instead, preserving
+            # original source bounds and the exact timeline map.
+            new_clips=[]
+            for clip in clips:
+                start=int(clip.get("timeline_start") or 0)
+                end=start+int(clip.get("duration") or 0)
+                if start<scope_end and end>scope_start:
+                    meta=clip.get("metadata") or {}
+                    safe=(track.get("kind")=="overlay" and (meta.get("broll") or meta.get("ai_plan_id"))) or (track.get("kind")=="audio" and meta.get("music_bed"))
+                    if not safe:
+                        raise ValueError("A user-authored or narration clip overlaps the pacing scope.")
+                new_clips.extend(_split_and_retime_video_clip(clip,scope_start=scope_start,scope_end=scope_end,factor=factor))
+            track["clips"]=new_clips
             continue
 
         track["clips"] = [

@@ -223,3 +223,29 @@ def test_mastering_qa_accepts_no_signal_skip():
     )
     assert issues == []
     assert checks[0]["status"] == "passed"
+
+
+
+def test_caption_qa_distinguishes_independent_overlay_lanes():
+    plan=_plan(clips=[_clip("p",asset_id="a",start=0,duration=10000)],captions=[
+        RenderCaption(id="speech",start=0,duration=2000,text="Spoken words",
+            style={"source":"transcript","timing_quality":"provider_word_timestamps"}),
+        RenderCaption(id="title",start=0,duration=3000,text="Title",
+            style={"source":"generated_overlay","vertical_position":"top"}),
+        RenderCaption(id="disclosure",start=0,duration=3000,text="AI voice",
+            style={"source":"voiceover_disclosure","vertical_position":"voiceover_label"})])
+    issues,_=analyze_plan_quality(plan)
+    assert not any(i["code"]=="captions.overlap" for i in issues)
+
+
+def test_qa_does_not_offer_heuristic_retiming_of_measured_captions():
+    plan=_plan(clips=[_clip("p",asset_id="a",start=0,duration=10000)],captions=[
+        RenderCaption(id="speech",start=0,duration=2000,text="One"),
+        RenderCaption(id="overlap",start=1000,duration=2000,text="Two",
+            style={"source":"transcript","timing_quality":"provider_word_timestamps"}),
+        RenderCaption(id="late",start=9000,duration=2000,text="End",
+            style={"source":"narration_transcript"})])
+    issues,_=analyze_plan_quality(plan)
+    overlap=next(i for i in issues if i["code"]=="captions.overlap")
+    late=next(i for i in issues if i["code"]=="captions.out_of_bounds")
+    assert not overlap["auto_fixable"] and not late["auto_fixable"]

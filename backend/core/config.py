@@ -78,7 +78,7 @@ class Settings:
         os.environ.get("MAX_DAILY_INTELLIGENCE_JOBS_FREE", "20")
     )
     MAX_DAILY_RENDER_JOBS_FREE: int = int(
-        os.environ.get("MAX_DAILY_RENDER_JOBS_FREE", "10")
+        os.environ.get("MAX_DAILY_RENDER_JOBS_FREE", "10" if ENVIRONMENT == "production" else "40")
     )
     MAX_DAILY_AI_PLANS_FREE: int = int(
         os.environ.get("MAX_DAILY_AI_PLANS_FREE", "30")
@@ -129,18 +129,32 @@ class Settings:
     # Speech / AI providers
     TRANSCRIPTION_PROVIDER: str = os.environ.get("TRANSCRIPTION_PROVIDER", "openai")
     TRANSCRIPTION_MODEL: str = os.environ.get(
-        "TRANSCRIPTION_MODEL", "gpt-4o-transcribe-diarize"
+        "TRANSCRIPTION_MODEL", "whisper-1"
     )
     VISION_PROVIDER: str = os.environ.get("VISION_PROVIDER", "openai")
-    VISION_MODEL: str = os.environ.get("VISION_MODEL", "gpt-4o")
-    MAX_VISION_FRAMES: int = int(os.environ.get("MAX_VISION_FRAMES", "8"))
+    VISION_MODEL: str = os.environ.get("VISION_MODEL", "gpt-6.1-terra")
+    MAX_VISION_FRAMES: int = int(os.environ.get("MAX_VISION_FRAMES", "6"))
+    AI_PROJECT_RESERVATION_CENTS: int = int(os.environ.get("AI_PROJECT_RESERVATION_CENTS", "100"))
+    AI_GLOBAL_RESERVATION_CENTS: int = int(os.environ.get("AI_GLOBAL_RESERVATION_CENTS", "0"))
+    AI_BETA_MAX_AUDIO_SEC: int = int(os.environ.get("AI_BETA_MAX_AUDIO_SEC", "300"))
+    REPURPOSE_MAX_SOURCE_SEC: int = int(os.environ.get("REPURPOSE_MAX_SOURCE_SEC", "3600"))
     EMBEDDING_PROVIDER: str = os.environ.get("EMBEDDING_PROVIDER", "openai")
     EMBEDDING_MODEL: str = os.environ.get(
         "EMBEDDING_MODEL", "text-embedding-3-small"
     )
     NARRATIVE_PROVIDER: str = os.environ.get("NARRATIVE_PROVIDER", "deterministic")
-    NARRATIVE_MODEL: str = os.environ.get("NARRATIVE_MODEL", "gpt-5-mini")
+    NARRATIVE_MODEL: str = os.environ.get("NARRATIVE_MODEL", "gpt-6.1-terra")
     AI_PLANNER_TIMEOUT_SEC: int = int(os.environ.get("AI_PLANNER_TIMEOUT_SEC", "120"))
+    NARRATION_ALIGNMENT_MODEL: str = os.environ.get("NARRATION_ALIGNMENT_MODEL", "small")
+    NARRATION_ALIGNMENT_CPU_THREADS: int = int(os.environ.get("NARRATION_ALIGNMENT_CPU_THREADS", "4"))
+    NARRATION_ALIGNMENT_LOCAL_FILES_ONLY: bool = os.environ.get("NARRATION_ALIGNMENT_LOCAL_FILES_ONLY", "false").lower() == "true"
+    VOICE_ISOLATION_ENABLED: bool = os.environ.get("VOICE_ISOLATION_ENABLED", "false").lower() == "true"
+    VOICE_ISOLATION_MODEL_REPO: str = os.environ.get("VOICE_ISOLATION_MODEL_REPO", "")
+    VOICE_ISOLATION_MODEL_SHA256: str = os.environ.get("VOICE_ISOLATION_MODEL_SHA256", "")
+    VOICE_ISOLATION_TIMEOUT_SEC: int = int(os.environ.get("VOICE_ISOLATION_TIMEOUT_SEC", "120"))
+    VOICEOVER_ENABLED: bool = os.environ.get("VOICEOVER_ENABLED", "false").lower() == "true"
+    VOICEOVER_MODEL: str = os.environ.get("VOICEOVER_MODEL", "gpt-realtime-2.1-mini")
+    VOICEOVER_VOICE: str = os.environ.get("VOICEOVER_VOICE", "marin")
     OPENAI_API_KEY: str = os.environ.get("OPENAI_API_KEY", "")
     OPENAI_API_BASE: str = os.environ.get(
         "OPENAI_API_BASE", "https://api.openai.com/v1"
@@ -173,6 +187,7 @@ class Settings:
     AI_FEATURES_ENABLED: bool = (
         os.environ.get("AI_FEATURES_ENABLED", "true").lower() == "true"
     )
+    AI_CONSENT_REQUIRED: bool = ENVIRONMENT == "production" or os.environ.get("AI_CONSENT_REQUIRED", "false").lower() == "true"
     RENDERS_ENABLED: bool = os.environ.get("RENDERS_ENABLED", "true").lower() == "true"
 
     # Observability. Sentry is optional for private beta but expected before public launch.

@@ -16,6 +16,7 @@ from typing import Any
 
 from core.config import settings
 from models.render_plan import RenderPlan
+from services.caption_qa_policy import can_retime, caption_lane, measured_long_caption_parts
 
 
 _BLACK_RE = re.compile(
@@ -191,7 +192,7 @@ def analyze_plan_quality(plan: RenderPlan) -> tuple[list[dict], list[dict]]:
 
     captions = sorted(plan.captions, key=lambda cue: (cue.start, cue.id))
     caption_issue_count = 0
-    previous_end = -1
+    lane_ends = {}
     for cue in captions:
         start = _sec(plan, cue.start)
         end = _sec(plan, cue.start + cue.duration)
@@ -199,7 +200,11 @@ def analyze_plan_quality(plan: RenderPlan) -> tuple[list[dict], list[dict]]:
         words = len([word for word in cue.text.split() if word.strip()])
         reading_rate = words / duration
 
-        if cue.start < previous_end:
+        lane = caption_lane(cue.style)
+        safe_retime = can_retime(cue.style)
+        measured_split=bool(measured_long_caption_parts(cue.model_dump(),previous_end=lane_ends.get(lane,-1),
+            visual_end=round(primary_visual_duration*plan.timebase_numerator/plan.timebase_denominator)))
+        if cue.start < lane_ends.get(lane, -1):
             caption_issue_count += 1
             issues.append(
                 _issue(
@@ -210,11 +215,11 @@ def analyze_plan_quality(plan: RenderPlan) -> tuple[list[dict], list[dict]]:
                     start_sec=start,
                     end_sec=end,
                     evidence={"caption_id": cue.id},
-                    suggested_action="Review caption timing so simultaneous cues are intentional.",
-                    auto_fixable=True,
+                    suggested_action="Review overlapping captions in the same screen area.",
+                    auto_fixable=safe_retime,
                 )
             )
-        previous_end = max(previous_end, cue.start + cue.duration)
+        lane_ends[lane] = max(lane_ends.get(lane, -1), cue.start + cue.duration)
 
         if reading_rate > 4.5 and words >= 5:
             caption_issue_count += 1
@@ -249,8 +254,10 @@ def analyze_plan_quality(plan: RenderPlan) -> tuple[list[dict], list[dict]]:
                         "caption_id": cue.id,
                         "character_count": len(cue.text.strip()),
                     },
-                    suggested_action="Split this cue into shorter caption phrases.",
-                    auto_fixable=True,
+                    suggested_action=("Split at measured word boundaries without changing spoken text." if measured_split else
+                                      "Split this cue into shorter caption phrases." if safe_retime else
+                                      "Review caption layout or regenerate from measured word timestamps."),
+                    auto_fixable=safe_retime or measured_split,
                 )
             )
 
@@ -268,8 +275,8 @@ def analyze_plan_quality(plan: RenderPlan) -> tuple[list[dict], list[dict]]:
                         "caption_id": cue.id,
                         "visual_duration_sec": round(primary_visual_duration, 3),
                     },
-                    suggested_action="Trim the caption to the primary visual timeline.",
-                    auto_fixable=True,
+                    suggested_action="Review the caption against the primary visual timeline.",
+                    auto_fixable=safe_retime,
                 )
             )
 
@@ -585,6 +592,7 @@ def analyze_export(
     plan: RenderPlan,
     *,
     audio_mastering: dict | None = None,
+    color_management: dict | None = None,
 ) -> dict:
     issues, checks = analyze_plan_quality(plan)
     try:
@@ -623,6 +631,29 @@ def analyze_export(
     issues.extend(mastering_issues)
     checks.extend(mastering_checks)
 
+    if color_management:
+        color_issues=[]
+        if color_management.get("dolby_vision_source_count"):
+            color_issues.append(_issue("color.dolby_base_only","warning","timeline",
+                "Dolby Vision sources were edited using their compatible base layer; dynamic Dolby Vision metadata is not retained.",
+                suggested_action="Review the preview on the target display before approving."))
+        if color_management.get("hdr_tone_mapped_to_sdr"):
+            color_issues.append(_issue("color.hdr_normalized","warning","timeline",
+                "HDR footage was tone-mapped to the common SDR delivery space. Highlights may appear different on HDR displays.",
+                suggested_action="Review the converted footage before approving."))
+        if color_management.get("unknown_color_tags_count"):
+            color_issues.append(_issue("color.source_tags_unknown","warning","timeline",
+                "Some source color tags are missing or unspecified; exact color fidelity cannot be verified."))
+        samples=color_management.get("sample_fidelity") or {}
+        if samples.get("status")=="warning":
+            color_issues.append(_issue("color.sample_shift","warning","timeline",
+                "Decoded samples indicate a possible unintended brightness or colour shift.",
+                evidence={"sample_count":samples.get("sample_count"),"samples":samples.get("samples",[])},
+                suggested_action="Compare the original and rendered preview before approving."))
+        issues.extend(color_issues)
+        checks.append({"id":"color_management","status":"warning" if color_issues else "passed",
+            "summary":"Output color policy recorded; perceptual fidelity requires review.",
+            "details":color_management})
     errors = sum(issue["severity"] == "error" for issue in issues)
     warnings = sum(issue["severity"] == "warning" for issue in issues)
     status = "failed" if errors else "warnings" if warnings else "passed"
