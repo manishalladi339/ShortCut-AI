@@ -80,6 +80,21 @@ def inspect_requirements(*, operations, body, ticks_per_second):
         issue("intent.music","The proposed music differs from the selected music asset.")
     if body.music_beat_sync and not any((c.get("metadata") or {}).get("music_alignment",{}).get("status")=="measured_onset_alignment" for c in music):
         issue("intent.music_alignment","Reliable beat alignment was unavailable; original music timing is retained.", "warning")
+    reference_fades = [(c, side) for c in video for side in ("in","out")
+                       if (c.get("metadata") or {}).get("reference_visual_only_fade_"+side)]
+    if not body.reference_transitions and reference_fades:
+        issue("intent.unrequested_reference_transition","A reference fade was applied without permission.")
+    if body.reference_transitions:
+        if not reference_fades:
+            issue("intent.reference_transitions","No reliable matching boundary fade was detected or safely applied; other effects are unsupported.", "warning")
+        for clip,side in reference_fades:
+            transition=clip.get("transition_"+side) or {}
+            boundary=clip["timeline_start"]==0 if side=="in" else clip["timeline_start"]+clip["duration"]==end
+            duration=transition.get("duration",0)
+            if (not boundary or transition.get("kind")!="fade" or type(duration) is not int
+                or not 0<duration<=max(1,int(clip["duration"]*.15))
+                or duration>max(1,round(1.5*ticks_per_second))):
+                issue("intent.invalid_reference_transition","Reference fade does not match the supported visual boundary policy.")
     for cue in captions:
         if cue["start"] < 0 or cue["duration"] <= 0 or cue["start"]+cue["duration"] > end:
             issue("intent.caption_bounds","A caption falls outside the primary edited video.")
