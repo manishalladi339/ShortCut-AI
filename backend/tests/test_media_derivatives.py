@@ -35,3 +35,26 @@ def test_audio_only_file_cannot_be_ingested_as_video(tmp_path):
     with pytest.raises(MediaDerivativeError,match="no video/image stream"):
         generate(source_path=source,asset={"id":"invalid","user_id":"derivative-tests","kind":"video"},
                  storage=get_storage(),metadata=probe(source))
+
+
+def test_hdr_derivatives_and_vision_frames_use_normalized_sdr(tmp_path):
+    from services.frame_sampler import extract_frames
+    source=tmp_path/"hdr.mp4"
+    subprocess.run(["ffmpeg","-v","error","-y","-f","lavfi","-i","color=c=orange:s=160x90:r=24:d=1",
+        "-vf","format=yuv420p10le,setparams=range=limited:color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc",
+        "-c:v","libx264","-pix_fmt","yuv420p10le","-color_primaries","bt2020","-color_trc","arib-std-b67",
+        "-colorspace","bt2020nc","-color_range","tv",str(source)],check=True,capture_output=True)
+    storage=get_storage()
+    asset={"id":"hdr-"+tmp_path.name,"user_id":"derivative-tests","kind":"video"}
+    try:
+        metadata=probe(source)
+        assert metadata["color_transfer"]=="arib-std-b67"
+        result=generate(source_path=source,asset=asset,storage=storage,metadata=metadata)
+        proxy=probe(storage.local_path(result["proxy"]["storage_key"]))
+        assert proxy["color_transfer"]=="bt709" and proxy["color_space"]=="bt709"
+        assert proxy["color_primaries"]=="bt709" and proxy["color_range"]=="tv"
+        frames=extract_frames(source,tmp_path/"frames",scenes=[],duration_sec=1,max_frames=1)
+        assert len(frames)==1 and frames[0]["path"].stat().st_size>0
+        assert probe(source)["color_transfer"]=="arib-std-b67"
+    finally:
+        storage.delete_prefix(f"users/{asset['user_id']}/derived/{asset['id']}")
