@@ -77,7 +77,7 @@ def isolate_clip(source, start, duration, directory):
     _run([settings.FFMPEG_PATH,"-v","error","-y","-ss",str(start),"-i",str(source),
           "-t",str(duration),"-vn","-ac","2","-ar",str(RATE),"-c:a","pcm_s16le",
           str(original)],45)
-    count,_=_read_pcm(original)
+    count,original_data=_read_pcm(original)
     if abs(count-requested)>round(.03*RATE):
         raise VoiceIsolationError("Source audio did not cover the retained clip.")
     # The local repo flag disables remote model resolution. Never use a
@@ -94,8 +94,7 @@ def isolate_clip(source, start, duration, directory):
     count,data=_read_pcm(normalized)
     if abs(count-requested)>round(.03*RATE):
         raise VoiceIsolationError("Voice isolation changed source timing unexpectedly.")
-    if not np.any(np.frombuffer(data,dtype="<i2")):
-        raise VoiceIsolationError("Voice isolation returned no audible signal. Review the original instead.")
+    validate_stem_signal(original_data,data)
     # Only tolerate container rounding at the end; do not time-stretch,
     # invent speech, or insert silence into the interior of the clip.
     data=(data+b"\0"*max(0,(requested-count)*4))[:requested*4]
@@ -106,3 +105,19 @@ def isolate_clip(source, start, duration, directory):
         f.setframerate(RATE)
         f.writeframes(data)
     return result
+
+
+def validate_stem_signal(original, isolated):
+    """Conservative electrical checks, not semantic speech-quality scoring."""
+    source=np.frombuffer(original,dtype="<i2").astype(np.float32)/32768.
+    stem=np.frombuffer(isolated,dtype="<i2").astype(np.float32)/32768.
+    if not source.size or not stem.size:
+        raise VoiceIsolationError("Voice isolation returned incomplete audio.")
+    source_rms=float(np.sqrt(np.mean(source**2)))
+    stem_rms=float(np.sqrt(np.mean(stem**2)))
+    if stem_rms<max(.0002,.005*source_rms):
+        raise VoiceIsolationError("Voice isolation returned an almost silent signal. Review the original instead.")
+    if float(np.mean(np.abs(stem)>=.999))>max(.01,float(np.mean(np.abs(source)>=.999))+.005):
+        raise VoiceIsolationError("Voice isolation introduced excessive clipping. Review the original instead.")
+    if stem_rms>max(.05,source_rms*4):
+        raise VoiceIsolationError("Voice isolation unexpectedly amplified the audio. Review the original instead.")
