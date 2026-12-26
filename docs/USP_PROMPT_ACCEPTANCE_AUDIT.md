@@ -45,7 +45,7 @@ Code trace: `backend/services/ai_edit_planner.py`, `creation_intent.py`, `proces
 | 024 | Make a nice video from my silent travel footage. | Video with visual observations, no audio track | Visual-first story; no fake transcript. | Silent ingestion works; visual-only selection and rendering supported. | M |
 | 025 | Use only footage where I am chopping onions. | Observations identify chopping among other activities | Select exactly matching footage, exclude other actions. | Semantic ranking can prefer matching moments; no strict action-only filter. | G |
 | 026 | Do not change the order of this demonstration. | Process footage, observed chronological steps | Source/import chronology. | Conditional on story_strategy=process; source order preserved, not every action guaranteed. | M |
-| 027 | Keep every ingredient and every step exactly as recorded. | Long cooking clip, sparse visual sampling | Never remove any necessary step. | No dense step completeness verifier; coverage of samples/sources only. | G |
+| 027 | Keep every ingredient and every step exactly as recorded. | Long cooking clip, sparse visual sampling | Never remove any necessary step. | Explicit preserve_all_source keeps complete original visual sources and their timing in import order; incompatible shorter duration rejects. No claim to preserve every step in a shortened montage. | M |
 | 028 | Remove long pauses, but don't cut any words. | Speech with word timestamps | Retain all measured speech, remove verified silence. | protect_speech_ranges restores speech-intersecting gaps; subtitle coverage checked. | C |
 | 029 | Leave the pauses exactly as they are. | Speech footage | No dead-air compaction. | remove_dead_air=false; normal highlight selection still selects ranges, not entire source. | M |
 | 030 | Keep original colours and don't apply filters. | Ungraded compatible SDR/HLG/PQ footage | No unrequested grade, preserve supported native transfer. | Reference grade off; native compatible colour path. Actual appearance unverified. | C |
@@ -187,7 +187,7 @@ Code trace: `backend/services/preview_policy.py`, `backend/routers/render.py`, `
 
 ## Results summary
 
-130 scenarios: 34 code-supported, 40 model/device-dependent, 39 safe boundary/clarification, 17 gaps. These are classifications, not empirical pass counts. The release gate is **not met**. In particular do not label all prompts as passed: no actual model predictions were collected. 
+130 scenarios: 34 code-supported, 41 model/device-dependent, 39 safe boundary/clarification, 16 gaps. These are classifications, not empirical pass counts. The release gate is **not met**. In particular do not label all prompts as passed: no actual model predictions were collected. 
 
 ### Remaining blockers to the stated vision
 
@@ -218,3 +218,5 @@ Audit follow-up: multi-range caption action now has a narrow deterministic gramm
 Audit follow-up: independent alternate-draft creation is implemented as a reviewed two-step workflow. One row moves to M; actual alternate creative quality and mobile workflow remain untested.
 
 Audit follow-up: immediate durable redo and explicit English redo-review command implemented, one row moves to C pending regression and client verification. Arbitrary history navigation is not implied.
+
+Audit follow-up: explicit no-omissions mode implemented, one row moves to M subject to correct interpretation and regression verification. Shortened recipe completeness remains an unsolved quality problem.

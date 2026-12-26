@@ -143,6 +143,8 @@ class CreateAIEditPlanRequest(BaseModel):
     director_mode: Literal["standard", "multi_asset"] = "standard"
     target_duration_sec: float = Field(default=45.0, ge=5.0, le=900.0)
     exact_duration: bool = False
+    duration_explicit: bool = False
+    preserve_all_source: bool = False
     exact_cut_count: int | None = Field(default=None, ge=0, le=79)
     max_clips: int = Field(default=8, ge=1, le=80)
     min_source_assets: int = Field(default=3, ge=1, le=12)

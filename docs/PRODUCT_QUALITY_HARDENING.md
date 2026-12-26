@@ -320,3 +320,6 @@ only through explicit user decisions, and never fabricate missing speech.
 
 ## Thirty-third implementation batch
 - Reconstruct immediate undo and redo targets from immutable project snapshots and sequence-scoped applied proposals. A new intervening mutation removes navigation availability rather than overwriting work. UI checks server targets again before restoring with optimistic concurrency, and supports an explicit redo button plus direct English redo request with review. This is immediate undo/redo, not arbitrary multi-step branch navigation.
+
+## Thirty-fourth implementation batch
+- Explicit no-omissions mode preserves complete ready visual sources in import order with measured source timing and optional measured captions. No internal trimming, dead-air removal, inferred action omission or automatic crop. It refuses missing source analysis, unsupported duration or conflict with explicit shorter duration; no claim to recognize all procedural actions while shortening. Images use a four-second hold.

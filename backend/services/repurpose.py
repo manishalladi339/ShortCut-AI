@@ -338,6 +338,8 @@ async def translate_sequences(sequences,body,user_id,project_id):
 async def generate_repurpose_sequences(project,state,body,user_id):
     if not 2<=body.reel_count<=MAX_REPURPOSE_REELS or not 15<=body.target_duration_sec<=60:
         raise fail(f"Request 2–{MAX_REPURPOSE_REELS} reels, each approximately 15–60 seconds.")
+    if body.preserve_all_source:
+        raise fail("Preserving every original frame requires a single chronological edit, not separate highlights.")
     if body.story_strategy == "process":
         raise fail("Procedural multi-reel editing is not supported yet. Create one chronological process edit, or request separate spoken highlights.")
     prefs=body.output_languages

@@ -106,6 +106,8 @@ export interface CreateAIEditPlanPayload {
   director_mode?: "standard" | "multi_asset";
   target_duration_sec?: number;
   exact_duration?: boolean;
+  preserve_all_source?: boolean;
+  duration_explicit?: boolean;
   exact_cut_count?: number | null;
   max_clips?: number;
   min_source_assets?: number;
