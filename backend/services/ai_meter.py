@@ -16,6 +16,7 @@ from pymongo.errors import DuplicateKeyError
 from core.config import settings
 from core.security import utc_now
 from db.mongo import get_db
+from services.ai_consent import require_ai_consent
 
 log = logging.getLogger(__name__)
 _scope = ContextVar("ai_project_scope", default=None)
@@ -34,6 +35,8 @@ async def reserve_call(kind: str, model: str, cents: int):
     scope = _scope.get()
     if not settings.AI_FEATURES_ENABLED:
         raise HTTPException(503, detail='AI is temporarily disabled.')
+    if settings.AI_CONSENT_REQUIRED:
+        await require_ai_consent(scope[0] if scope else None)
     if scope is None and settings.AI_GLOBAL_RESERVATION_CENTS > 0:
         raise HTTPException(503, detail='AI request has no project accounting scope.')
     if scope is None:
