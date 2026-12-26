@@ -1153,6 +1153,23 @@ def build_constrained_proposal(
         raise ValueError("Please describe the change you want to apply; no negated edit was applied.")
     sequence = _active_sequence(state)
     tps = _ticks_per_second(sequence)
+    if instruction.strip().lower() in {"create new variant","make a completely new variant while preserving this reel"}:
+        if scope_start_sec is not None or scope_end_sec is not None or additional_operations or additional_intents:
+            raise ValueError("Create a variant separately from other timeline edits.")
+        if len(state["sequences"])>=20:
+            raise ValueError("This project already has the maximum 20 drafts.")
+        if not any(track.get("kind")=="video" and track.get("clips") for track in sequence.get("tracks",[])):
+            raise ValueError("Create your first edit before making a variant.")
+        return {
+            "project_id":project_id,"user_id":user_id,"project_state_version":int(state["version"]),
+            "status":"proposed","instruction":instruction.strip(),"interpreted_intents":["create_variant"],
+            "scope_start_sec":0.,"scope_end_sec":max(.001,_timeline_end_ticks(sequence)/tps),
+            "preserve_rules":["Keep every existing sequence and source unchanged."],
+            "summary":"Create an independent empty draft using the same original footage. Choose a new creative brief after applying.",
+            "operations":[_operation(operation="create_variant",component="story",
+                payload={"sequence_id":sequence["id"],"variant_id":str(uuid.uuid4())},
+                reason="Keep the original edit and its approval intact; plan the alternate edit in its own draft.")],
+        }
     multi=_multi_caption_scope(instruction,sequence,scope_start_sec,scope_end_sec)
     intents: list[str] = []
     operations: list[dict] = []
@@ -1281,6 +1298,26 @@ def apply_constrained_operations(
 
         op = operation.get("operation")
         component = operation.get("component")
+
+        if op == "create_variant":
+            if component!="story" or len(operations)!=1 or set(payload)!={"sequence_id","variant_id"}:
+                raise ValueError("Invalid variant operation")
+            new_id=str(payload["variant_id"])
+            if not new_id or len(new_id)>120 or new_id in sequence_by_id or len(candidate["sequences"])>=20:
+                raise ValueError("Variant is no longer available")
+            if not any(track.get("kind")=="video" and track.get("clips") for track in sequence.get("tracks",[])):
+                raise ValueError("Original edit is empty")
+            variant={
+                "id":new_id,"name":f"Variant {len(candidate['sequences'])}",
+                "width":sequence["width"],"height":sequence["height"],
+                "timebase":deepcopy(sequence["timebase"]),
+                "tracks":[{"id":str(uuid.uuid4()),"kind":kind,"name":name,"clips":[]}
+                          for kind,name in (("video","Video 1"),("overlay","Overlays"),("audio","Audio 1"),("caption","Captions"))],
+                "captions":[],"metadata":{"variant_of":sequence["id"]},
+            }
+            candidate["sequences"].append(variant)
+            candidate["active_sequence_id"]=new_id
+            continue
 
         if op == "set_clip_transition":
             if component not in {"story", "broll"}:

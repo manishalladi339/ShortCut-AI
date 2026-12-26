@@ -63,6 +63,7 @@ async def interpret_edit(instruction: str, locale: str, *, context: dict | None 
         "For a scoped translation append 'from N to M seconds', preserving the exact interval; only fully contained cues change. "
         "Do not use the UI locale as CODE. For caption-language changes combined with other edits, ask for a separate translation request. "
         "Subtitle translation preserves the active caption source (including generated narration) and its measured timing. "
+        "For a separate alternate draft preserving the existing edit, normalize to 'create new variant' only when that is the sole action. The creator can provide the alternate brief after approving a new draft. "
         "For voiceover changes or overlay creation after the initial edit, explain that those are not yet supported in revisions. "
         "Do not convert a different or ambiguous request into a supported edit. If uncertain or unsupported, "
         "return an empty instruction and a brief explanation in the user's language. "

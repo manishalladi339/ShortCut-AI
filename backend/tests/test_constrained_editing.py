@@ -786,3 +786,19 @@ def test_multi_range_caption_prompt_preserves_gap_and_other_components():
         assert cues["cap-1"]["style"]["size_scale"]==.85 and cues["cap-2"]["style"]["size_scale"]==.85
         assert "size_scale" not in cues["gap"]["style"]
         assert updated["sequences"][0]["tracks"][0]["clips"][0]["duration"]==20000
+
+
+def test_new_variant_creates_empty_independent_sequence_without_altering_original():
+    from models.project_state import ProjectStateDocument
+    from models.constrained_edit import ConstrainedEditOperation
+    state=ProjectStateDocument(**_state()).model_dump()
+    proposal=build_constrained_proposal(project_id="project-1",user_id="user-1",state=state,
+        instruction="Make a completely new variant while preserving this reel")
+    assert ConstrainedEditOperation(**proposal["operations"][0]).operation=="create_variant"
+    result=apply_constrained_operations(state=state,operations=proposal["operations"])
+    assert result["sequences"][0]==state["sequences"][0]
+    assert len(result["sequences"])==2
+    variant=result["sequences"][1]
+    assert variant["id"]==result["active_sequence_id"] and variant["metadata"]["variant_of"]=="seq"
+    assert not variant["captions"] and all(not track["clips"] for track in variant["tracks"])
+    assert len(state["sequences"])==1

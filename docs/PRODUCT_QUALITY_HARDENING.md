@@ -314,3 +314,6 @@ only through explicit user decisions, and never fabricate missing speech.
 
 ## Thirty-first implementation batch
 - One supported caption action over up to eight disjoint numeric intervals now produces a single reviewed proposal. Fully contained cues only; intervening captions and other tracks remain unchanged. Overlapping ranges or mixed actions remain unsupported and are rejected.
+
+## Thirty-second implementation batch
+- Reviewed create-variant command opens an independent empty sequence in the same project, preserving all prior sequences and source references. The creator supplies an alternate brief and runs the normal creation path into the empty draft. UI supports choosing original/alternate drafts and prevents removal of shared in-use assets. Existing render fingerprints retain unrelated approvals. No automatic creative difference guarantee; the alternate brief/selection still requires model qualification.

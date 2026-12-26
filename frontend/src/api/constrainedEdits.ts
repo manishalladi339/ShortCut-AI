@@ -9,6 +9,7 @@ export interface ConstrainedEditOperation {
     | "remove_clip"
     | "set_clip_properties"
     | "scope_music_volume"
+    | "create_variant"
     | "update_caption"
     | "translate_caption"
     | "remove_caption"

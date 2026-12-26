@@ -155,7 +155,7 @@ Code trace: `backend/services/constrained_editing.py`, `scoped_pacing.py`, `sema
 | 106 | Add a fade between the two selected clips. | Explicit valid visual scope | Review supported fade and preserve timing. | Transition planner can propose bounded fade for matching clips; not arbitrary effect. | M |
 | 107 | Undo the change I just approved. | Last applied version still current | Restore prior snapshot. | Version-aware undo; if intervening mutation, no unsafe restore. | C |
 | 108 | Redo the change I just undid. | Version restored | Simple redo in conversational UI. | Snapshots exist; dedicated persistent redo in simplified UI missing. | G |
-| 109 | Make a completely new variant while preserving this reel. | Existing draft | Create parallel version/variant with independent approval. | No simple conversational variant workflow; existing project state versioning is not independent variants. | G |
+| 109 | Make a completely new variant while preserving this reel. | Existing draft | Create parallel version/variant with independent approval. | Reviewed create_variant opens a new empty independent draft; creator supplies alternate brief to plan it without replacing original. Model determines actual creative difference. | M |
 | 110 | Remove the warning label saying AI voice. | Generated narration disclosure | Do not hide mandatory disclosure. | Ordinary caption operations exclude disclosure; apply guard; unsupported explicit request. | R |
 | 111 | Fix caption problems automatically. | QA report with measured speech cues | Repair only safe defects, revalidate new preview. | Reviewable QA proposals supported, fully automatic closed-loop repair not implemented. | G |
 | 112 | Apply this old proposal after another edit. | Version changed | Reject stale version, leave current timeline unchanged. | Optimistic version check. | C |
@@ -187,7 +187,7 @@ Code trace: `backend/services/preview_policy.py`, `backend/routers/render.py`, `
 
 ## Results summary
 
-130 scenarios: 33 code-supported, 39 model/device-dependent, 39 safe boundary/clarification, 19 gaps. These are classifications, not empirical pass counts. The release gate is **not met**. In particular do not label all prompts as passed: no actual model predictions were collected. 
+130 scenarios: 33 code-supported, 40 model/device-dependent, 39 safe boundary/clarification, 18 gaps. These are classifications, not empirical pass counts. The release gate is **not met**. In particular do not label all prompts as passed: no actual model predictions were collected. 
 
 ### Remaining blockers to the stated vision
 
@@ -214,3 +214,5 @@ Audit follow-up: exact duration/cut-count contracts and scoped phrase translatio
 Audit follow-up: bounded slow pacing and single-interval music volume implemented; two rows move to C conditionally, pending regression and rendered-output verification.
 
 Audit follow-up: multi-range caption action now has a narrow deterministic grammar, with intervening cues preserved. One row moves to C pending regression verification; arbitrary multi-range operations are not implemented.
+
+Audit follow-up: independent alternate-draft creation is implemented as a reviewed two-step workflow. One row moves to M; actual alternate creative quality and mobile workflow remain untested.

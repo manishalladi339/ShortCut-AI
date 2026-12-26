@@ -57,7 +57,8 @@ async def create_constrained_edit(
     localized_interpretation = None
     try:
         # Only the new conversational client opts into the paid adapter. Legacy callers retain their existing deterministic behavior.
-        if body.locale and settings.OPENAI_API_KEY:
+        direct_variant=instruction.strip().lower() in {"create new variant","make a completely new variant while preserving this reel"}
+        if body.locale and settings.OPENAI_API_KEY and not direct_variant:
             if not settings.AI_FEATURES_ENABLED:
                 raise _error("ai.disabled", "AI editing is temporarily unavailable", 503)
             await enforce_rate_limit(

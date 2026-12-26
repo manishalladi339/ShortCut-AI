@@ -22,7 +22,7 @@ import VoiceInstruction from "@/src/components/VoiceInstruction";
 
 type Picked = { uri: string; name: string; mime: string; size: number; kind: "video" | "image" };
 const pause = (ms:number) => new Promise<void>(resolve => setTimeout(resolve,ms));
-function activeVideo(state:ProjectState) { return state.sequences.find(s=>s.id===state.active_sequence_id)?.tracks.find(t=>t.kind==="video"); }
+function activeVideo(state:ProjectState,sequenceId=state.active_sequence_id) { return state.sequences.find(s=>s.id===sequenceId)?.tracks.find(t=>t.kind==="video"); }
 function isCurrentArtifact(artifact:ExportArtifact,state:ProjectState) {
   return (artifact.current_project_state_version===undefined
     ? artifact.project_state_version
@@ -243,7 +243,13 @@ export default function CreateVideo() {
       if(!visuals.length)throw new Error(t("needMedia"));
       if(list.some(a=>a.purpose!=="reference"&&a.upload_status==="uploaded"&&a.processing_status!=="ready"&&(a.kind==="video"||a.kind==="image")))throw new Error("One or more media files could not be processed. Open advanced tools to remove failed files and retry.");
       let s=await projectStateApi.get(projectId);
-      if(activeVideo(s)?.clips.length){await render(projectId,s,undefined,selectedSequenceId??s.active_sequence_id);return;}
+      const target=selectedSequenceId??s.active_sequence_id;
+      if(activeVideo(s,target)?.clips.length){await render(projectId,s,undefined,target);return;}
+      if(target!==s.active_sequence_id){
+        s=await api<ProjectState>("/projects/"+projectId+"/operations",{method:"POST",body:{
+          expected_version:s.version,operation:"set_active_sequence",payload:{sequence_id:target}}});
+        setState(s);
+      }
       if(mode==="render")throw new Error("No edit yet.");
       if(mode==="basic"){
         setPhase("plan");
@@ -301,7 +307,14 @@ export default function CreateVideo() {
   async function applyChange(){
     if(!id||!proposal||busy||inFlight.current||proposal.project_state_version!==state?.version)return;
     inFlight.current=true;setError("");setPhase("plan");
-    try{const s=await constrainedEditsApi.apply(id,proposal.id,{expected_version:proposal.project_state_version});setUndoVersion(proposal.project_state_version);setProposal(null);setChange("");await render(id,s);}catch(e){setError(message(e));}finally{inFlight.current=false;setPhase(null);}
+    try{
+      const s=await constrainedEditsApi.apply(id,proposal.id,{expected_version:proposal.project_state_version});
+      setUndoVersion(proposal.project_state_version);setProposal(null);setChange("");
+      if(proposal.operations.some(op=>op.operation==="create_variant")){
+        setState(s);setSelectedSequenceId(s.active_sequence_id);setResult(null);setIdea("");
+        const rows=await exportsApi.list(id);setArtifacts(rows);
+      }else await render(id,s);
+    }catch(e){setError(message(e));}finally{inFlight.current=false;setPhase(null);}
   }
   async function undo(){
     if(!id||undoVersion===null||busy||!state||inFlight.current)return;
@@ -336,7 +349,9 @@ export default function CreateVideo() {
   if(authLoading||localeLoading)return <ActivityIndicator/>;
   if(!user)return <Redirect href="/"/>;
   if(!locale)return <Redirect href="/language"/>;
-  const hasEdit=Boolean(state&&activeVideo(state)?.clips.length);
+  const hasEdit=Boolean(state&&activeVideo(state,selectedSequenceId??state.active_sequence_id)?.clips.length);
+  const variants=state?.sequences.filter(s=>Boolean(s.metadata?.variant_of))??[];
+  const protectedAssets=new Set(state?.sequences.flatMap(s=>s.tracks.flatMap(t=>t.clips.map(c=>c.asset_id)))??[]);
   const reels=state?.sequences.filter(s=>s.metadata?.repurpose)??[];
   const currentSequenceId=selectedSequenceId??state?.active_sequence_id;
   const isPreview=result?.preset==="preview_480p";
@@ -350,7 +365,7 @@ export default function CreateVideo() {
         <Button testID="create-media-picker" label={t("add")} variant="secondary" disabled={busy} onPress={choose}/>
         <Button testID="create-file-picker" label={t("files")} variant="secondary" disabled={busy} onPress={chooseFiles}/>
         {picked.map((p,i)=><View key={p.uri+i} style={{flexDirection:"row",gap:12,alignItems:"center"}}><Text style={{flex:1,color:colors.textHigh}} numberOfLines={1}>{i+1}. {p.name}</Text><Pressable disabled={busy} onPress={()=>setPicked(old=>old.filter((_,index)=>index!==i))}><Text style={{color:colors.aiAccent}}>{t("remove")}</Text></Pressable></View>)}
-        {assets.filter(a=>a.purpose!=="reference").map(a=><View key={a.id} style={{flexDirection:"row",alignItems:"center",gap:12}}><Text style={{flex:1,color:colors.textMedium}}>{a.processing_status==="ready"?"✓":"·"} {a.filename}</Text><Pressable disabled={busy} onPress={async()=>{try{await assetsApi.remove(a.id);setAssets(old=>old.filter(x=>x.id!==a.id));}catch(e){setError(message(e));}}}><Text style={{color:colors.aiAccent}}>{t("remove")}</Text></Pressable></View>)}
+        {assets.filter(a=>a.purpose!=="reference").map(a=><View key={a.id} style={{flexDirection:"row",alignItems:"center",gap:12}}><Text style={{flex:1,color:colors.textMedium}}>{a.processing_status==="ready"?"✓":"·"} {a.filename}</Text>{!protectedAssets.has(a.id)&&<Pressable disabled={busy} onPress={async()=>{try{await assetsApi.remove(a.id);setAssets(old=>old.filter(x=>x.id!==a.id));}catch(e){setError(message(e));}}}><Text style={{color:colors.aiAccent}}>{t("remove")}</Text></Pressable>}</View>)}
         <View style={{backgroundColor:colors.surface1,padding:14,borderRadius:14,gap:10}}>
           <Text style={[typography.bodyMed,{color:colors.textHigh}]}>{t("referenceTitle")}</Text>
           <Text style={{color:colors.textMedium}}>{t("referenceHelp")}</Text>
@@ -383,6 +398,12 @@ export default function CreateVideo() {
         <Button testID="create-basic-button" label={t("basic")} variant="secondary" disabled={busy} onPress={()=>create("basic")}/>
         <Text style={{color:colors.textMedium}}>{t("basicHelp")}</Text>
       </>}
+      {variants.length>0&&<View style={{gap:8,padding:14,backgroundColor:colors.surface1,borderRadius:14}}>
+        <Text style={{color:colors.textHigh,fontWeight:"600"}}>{t("alternateDrafts")}</Text>
+        {state?.sequences.map(seq=><Pressable key={seq.id} disabled={busy} accessibilityRole="radio" accessibilityState={{checked:seq.id===currentSequenceId}} onPress={()=>void selectReel(seq.id)}>
+          <Text style={{color:colors.textHigh,padding:8}}>{seq.id===currentSequenceId?"●":"○"} {seq.name}</Text>
+        </Pressable>)}
+      </View>}
       {reels.length>0&&<View style={{gap:10,padding:14,backgroundColor:colors.surface1,borderRadius:14}}>
         <Text style={[typography.h3,{color:colors.textHigh}]}>{t("repurposeReels")} ({reels.length}/{reels[0].metadata?.requested_count??reels.length})</Text>
         {reels.length<(reels[0].metadata?.requested_count??reels.length)&&<Text style={{color:colors.textMedium}}>{t("repurposeFewer")}</Text>}
@@ -429,6 +450,7 @@ export default function CreateVideo() {
         {clarification?.kind==="change"&&<View style={{padding:14,borderRadius:12,backgroundColor:colors.surface1}}><Text style={{color:colors.textHigh,fontSize:16}}>{clarification.question}</Text><TextInput value={answer} onChangeText={setAnswer} editable={!busy} placeholder={t("answer")} placeholderTextColor={colors.textLow} style={{color:colors.textHigh,padding:12,fontSize:16,borderRadius:8,backgroundColor:colors.bg}}/><Button label={t("reply")} disabled={busy||!answer.trim()} onPress={()=>void answerQuestion()}/></View>}
         <Button label={t("proposal")} variant="secondary" disabled={busy||!change.trim()} onPress={()=>void prepareChange()}/>
         {proposal&&<View style={{gap:10,padding:14,backgroundColor:colors.surface1,borderRadius:12}}>{proposal.localized_interpretation&&<Text style={{color:colors.textHigh,fontSize:16}}>{proposal.localized_interpretation}</Text>}<Text style={{color:colors.textMedium}}>{proposal.summary}</Text>{proposal.operations.map(op=><Text key={op.id} style={{color:colors.textMedium,fontSize:13}}>{op.reason}</Text>)}<Button label={t("apply")} disabled={busy||!proposal.operations.length} onPress={applyChange}/></View>}
+        <Button label={t("newVariant")} variant="secondary" disabled={busy} onPress={()=>void prepareChange("create new variant")}/>
         {undoVersion!==null&&<Button label={t("undo")} variant="secondary" disabled={busy} onPress={undo}/>}
       </>}
       {id&&<Button label={t("advanced")} variant="secondary" disabled={busy} onPress={()=>router.push(("/projects/"+id) as never)}/>}
