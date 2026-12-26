@@ -77,7 +77,8 @@ def calculate_reframe_transform(
     y = float(box.get("y") or 0.0)
     width = float(box.get("width") or 0.0)
     height = float(box.get("height") or 0.0)
-    if width <= 0 or height <= 0:
+    if (not all(math.isfinite(v) for v in (x,y,width,height)) or width <= 0 or height <= 0
+            or x < 0 or y < 0 or x+width > 1.000001 or y+height > 1.000001):
         return None
 
     center_x, center_y = _subject_center(
@@ -113,7 +114,11 @@ def calculate_reframe_transform(
     )
     subject_zoom = min(1.35, subject_zoom)
 
-    scale = min(10.0, cover_scale * subject_zoom)
+    # Do not zoom past the point where the complete observed subject fits.
+    maximum_safe = min(target_width/(width*base_width), target_height/(height*base_height),10.)
+    if maximum_safe + 1e-6 < cover_scale:
+        return None
+    scale = min(maximum_safe, cover_scale * subject_zoom)
     final_width = base_width * scale
     final_height = base_height * scale
 
@@ -128,8 +133,8 @@ def calculate_reframe_transform(
     min_top = min(0.0, target_height - final_height)
     max_top = max(0.0, target_height - final_height)
 
-    left = max(min_left, min(max_left, desired_left))
-    top = max(min_top, min(max_top, desired_top))
+    left = max(min_left, -x*final_width, min(max_left, target_width-(x+width)*final_width, desired_left))
+    top = max(min_top, -y*final_height, min(max_top, target_height-(y+height)*final_height, desired_top))
 
     default_left = (target_width - final_width) / 2.0
     default_top = (target_height - final_height) / 2.0
@@ -259,6 +264,11 @@ def build_reframe_suggestion(
         if item.get("time") is not None and start <= float(item["time"]) <= end
     ]
     if not observations:
+        return None
+    # A scene boundary breaks interpolation: frame-local subject boxes on
+    # either side of a cut do not prove continuous motion or identity.
+    if any(start + .001 < float(scene.get("start") or 0) < end - .001
+           for scene in (record.get("scenes") or [])):
         return None
     if len(observations) > 1:
         return _motion_suggestion(observations, start=start, end=end,

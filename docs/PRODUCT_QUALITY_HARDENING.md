@@ -168,3 +168,15 @@ only through explicit user decisions, and never fabricate missing speech.
   refreshed through the authorized asset/export APIs. S3 is unchanged.
 - Concurrent confirmation/PUT races and production access policies need
   additional infrastructure testing. No claims of absolute capture security.
+
+## Fifteenth implementation batch
+- Allocate the existing frame budget by temporal coverage, including missing
+  scene ranges and longer continuous shots; sample at useful intervals without
+  increasing MAX_VISION_FRAMES. Existing cached analyses are not invalidated
+  merely to spend credits again. New media benefits from the revised sampler.
+- Static reframing rejects crop geometry that would cut the measured subject;
+  motion interpolation never crosses a recorded scene boundary. Missing model
+  observations are explicitly unknown; malformed frame IDs and duplicate IDs
+  cannot create extra evidence. This remains sample-based, not dense tracking.
+- Added deterministic sampling and crop safety scenarios. Real procedural
+  continuity and moving-subject quality remain device/fixture acceptance gates.

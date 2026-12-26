@@ -95,7 +95,7 @@ def test_clear_visible_speaking_cue_can_reframe_multi_person_frame():
                 subjects=[
                     {
                         "label": "left_person",
-                        "box": {"x": 0.03, "y": 0.08, "width": 0.38, "height": 0.82},
+                        "box": {"x": 0.03, "y": 0.08, "width": 0.25, "height": 0.82},
                         "prominence": 0.8,
                         "speaking_likelihood": 0.91,
                     },
@@ -232,3 +232,27 @@ def test_sparse_or_ambiguous_motion_does_not_force_crop():
             start=0,end=observations[-1]["time"],source_width=1920,source_height=1080,
             target_width=1080,target_height=1920)
         assert result is None
+
+
+def test_wide_subject_falls_back_instead_of_cutting_off_body():
+    assert calculate_reframe_transform(source_width=1920,source_height=1080,
+        target_width=1080,target_height=1920,
+        box={"x":.1,"y":.1,"width":.5,"height":.8}) is None
+
+
+def test_static_crop_retains_complete_box_after_optional_zoom():
+    box={"x":.64,"y":.25,"width":.3,"height":.28}
+    result=calculate_reframe_transform(source_width=1920,source_height=1080,
+        target_width=1080,target_height=1920,box=box)
+    assert result is not None
+    w=1080*result["scale"]
+    left=(1080-w)/2+result["position_x"]
+    assert left+box["x"]*w>=-.01
+    assert left+(box["x"]+box["width"])*w<=1080.01
+
+
+def test_scene_cut_disallows_motion_interpolation():
+    record={"visual_observations":[_moving_observation(0,.3),_moving_observation(1,.4),
+             _moving_observation(2,.5)],"scenes":[{"start":0,"end":1.5},{"start":1.5,"end":2}]}
+    assert build_reframe_suggestion(record=record,start=0,end=2,source_width=1920,
+        source_height=1080,target_width=1080,target_height=1920) is None

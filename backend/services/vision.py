@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 from pathlib import Path
 from typing import Protocol
 
@@ -35,7 +36,7 @@ def _normalized_box(value: object) -> dict | None:
         height = float(value.get("height"))
     except (TypeError, ValueError):
         return None
-    if width <= 0 or height <= 0:
+    if not all(math.isfinite(v) for v in (x,y,width,height)) or width <= 0 or height <= 0:
         return None
     x = max(0.0, min(1.0, x))
     y = max(0.0, min(1.0, y))
@@ -164,21 +165,31 @@ class OpenAIVisionProvider:
 
         by_index = {int(frame["index"]): frame for frame in frames}
         normalized: list[dict] = []
+        if not isinstance(rows,list):
+            raise VisionError("vision provider returned an invalid frame array")
+        seen = set()
         for row in rows:
+            if not isinstance(row,dict) or type(row.get("index")) is not int:
+                continue
             try:
                 index = int(row["index"])
             except (KeyError, TypeError, ValueError):
                 continue
             source = by_index.get(index)
-            if source is None:
+            if source is None or index in seen:
                 continue
+            seen.add(index)
+            try:
+                people_count = max(0, min(100, int(row.get("people_count") or 0)))
+            except (TypeError, ValueError, OverflowError):
+                people_count = 0
             normalized.append(
                 {
                     "index": index,
                     "time": source["time"],
                     "description": str(row.get("description") or "").strip(),
                     "shot_type": str(row.get("shot_type") or "unknown").strip(),
-                    "people_count": max(0, int(row.get("people_count") or 0)),
+                    "people_count": people_count,
                     "visible_objects": [
                         str(item).strip()
                         for item in (row.get("visible_objects") or [])
@@ -199,6 +210,15 @@ class OpenAIVisionProvider:
                     "model": settings.VISION_MODEL,
                 }
             )
+        # Missing provider observations remain explicitly unknown. This
+        # prevents motion interpolation from bridging an omitted frame as
+        # if it had been observed.
+        for index,source in by_index.items():
+            if index not in seen:
+                normalized.append({"index":index,"time":source["time"],"description":"",
+                    "shot_type":"unknown","people_count":0,"visible_objects":[],
+                    "text_on_screen":None,"editing_notes":[],"subjects":[],
+                    "provider":"openai-compatible","model":settings.VISION_MODEL})
         normalized.sort(key=lambda item: item["index"])
         return normalized
 
