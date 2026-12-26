@@ -187,6 +187,7 @@ class Settings:
     AI_FEATURES_ENABLED: bool = (
         os.environ.get("AI_FEATURES_ENABLED", "true").lower() == "true"
     )
+    AI_CONSENT_REQUIRED: bool = ENVIRONMENT == "production" or os.environ.get("AI_CONSENT_REQUIRED", "false").lower() == "true"
     RENDERS_ENABLED: bool = os.environ.get("RENDERS_ENABLED", "true").lower() == "true"
 
     # Observability. Sentry is optional for private beta but expected before public launch.
