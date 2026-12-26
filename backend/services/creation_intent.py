@@ -18,7 +18,7 @@ def apply_brief(body: CreateAIEditPlanRequest, content: str) -> CreateAIEditPlan
         data = strict_json_object(content)
         allowed = {"objective","clarification","reel_count","target_duration_sec",
                    "include_captions","remove_dead_air","smart_reframe","music_ducking","use_selected_music","exact_duration","exact_cut_count","preserve_all_source",
-                   "reference_color_grading","audio_cleanup","story_strategy","output_languages"}
+                   "reference_color_grading","audio_cleanup","story_strategy","required_visual_action","output_languages"}
         if set(data)-allowed:
             raise ValueError("Unknown editing requirement")
         question = data.get("clarification")
@@ -68,6 +68,11 @@ def apply_brief(body: CreateAIEditPlanRequest, content: str) -> CreateAIEditPlan
             elif not body.music_asset_id:
                 raise HTTPException(422, detail={"error": {"code": "ai.clarification_required",
                     "message": "Choose an audio file you have permission to use, then try again."}})
+        action = data.get("required_visual_action")
+        if action is not None:
+            if not isinstance(action,str) or not 2<=len(action.strip())<=200:
+                raise ValueError("Invalid visible action")
+            updates["required_visual_action"]=action.strip()
         cleanup = data.get("audio_cleanup")
         if cleanup is not None:
             if cleanup not in ("off", "light", "strong"):
@@ -130,6 +135,7 @@ async def interpret_creation(body: CreateAIEditPlanRequest, context: list[dict])
         "strong only when explicitly asking for strong noise reduction; off if asked to keep audio untouched; "
         "null otherwise). This supports steady noise and rumble reduction, not removing individual voices, "
         "music, clipping or strong echo. Ask for clarification if those unsupported requirements are essential. "
+        "required_visual_action (a short specific visible action, including its relevant object or subject, ONLY when the creator explicitly asks to use footage showing that action and exclude all other footage; otherwise null). This invokes strict sampled action verification, not ordinary semantic ranking. If the user wants multiple reels or preserve-all/source speaker filtering combined with action-only selection, ask for a separate single edit. Do not use this field for a general recipe/tutorial/story goal. "
         "story_strategy (process for clearly sequential cooking recipes, tutorials, demonstrations, "
         "or other procedures where source order and silent actions matter; speech for spoken highlights; "
         "auto otherwise). For separate visual/procedural reels, select distinct chronological passages, never promise each fragment contains a complete recipe. If the creator requires every reel to show the whole process, ask for clarification rather than repeating footage. Use supplied observed media evidence and the request; do not invent steps. "
