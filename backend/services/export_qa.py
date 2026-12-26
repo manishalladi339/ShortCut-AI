@@ -16,7 +16,7 @@ from typing import Any
 
 from core.config import settings
 from models.render_plan import RenderPlan
-from services.caption_qa_policy import can_retime, caption_lane
+from services.caption_qa_policy import can_retime, caption_lane, measured_long_caption_parts
 
 
 _BLACK_RE = re.compile(
@@ -202,6 +202,8 @@ def analyze_plan_quality(plan: RenderPlan) -> tuple[list[dict], list[dict]]:
 
         lane = caption_lane(cue.style)
         safe_retime = can_retime(cue.style)
+        measured_split=bool(measured_long_caption_parts(cue.model_dump(),previous_end=lane_ends.get(lane,-1),
+            visual_end=round(primary_visual_duration*plan.timebase_numerator/plan.timebase_denominator)))
         if cue.start < lane_ends.get(lane, -1):
             caption_issue_count += 1
             issues.append(
@@ -252,9 +254,10 @@ def analyze_plan_quality(plan: RenderPlan) -> tuple[list[dict], list[dict]]:
                         "caption_id": cue.id,
                         "character_count": len(cue.text.strip()),
                     },
-                    suggested_action=("Split this cue into shorter caption phrases." if safe_retime else
+                    suggested_action=("Split at measured word boundaries without changing spoken text." if measured_split else
+                                      "Split this cue into shorter caption phrases." if safe_retime else
                                       "Review caption layout or regenerate from measured word timestamps."),
-                    auto_fixable=safe_retime,
+                    auto_fixable=safe_retime or measured_split,
                 )
             )
 
