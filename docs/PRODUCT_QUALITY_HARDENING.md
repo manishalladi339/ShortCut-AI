@@ -119,3 +119,15 @@ only through explicit user decisions, and never fabricate missing speech.
   review evidence, not proof that an old instruction is still applied.
 - Clarification turns and unsent drafts still need durable conversational state;
   native microphone input and a complete chat workflow remain pending.
+
+## Eleventh implementation batch
+- iOS voice instructions are explicitly recorded, stopped, and submitted for
+  transcription; recognised text is editable before any plan is requested.
+- Raw recording uploads are authenticated, rate/budget limited, at most 4 MB
+  and 45 seconds of decoded audio. No project or timeline mutation. Server
+  temporary recordings are removed; native recordings are deleted after use.
+- Reuses existing metered transcription provider; user-initiated transcription
+  consumes API allowance. Tests use synthetic audio and no paid requests.
+- Expo SDK55 audio dependency and microphone usage description added. SDK58
+  local install and permission, interruption, accent and code-mix device tests
+  remain mandatory. Cloud provider retention is governed separately.

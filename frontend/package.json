@@ -58,7 +58,8 @@
     "expo-crypto": "~55.0.19",
     "expo-file-system": "~55.0.26",
     "expo-media-library": "~55.0.21",
-    "expo-sharing": "~55.0.25"
+    "expo-sharing": "~55.0.25",
+    "expo-audio": "~55.0.18"
   },
   "devDependencies": {
     "@types/react": "~19.2.2",
