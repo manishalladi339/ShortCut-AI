@@ -18,6 +18,7 @@ from models.render_plan import RenderPlan
 from services import job_service
 from services.export_qa import analyze_export
 from services.media_probe import probe
+from services.video_color import delivery_color_mismatches
 from services.render_executor import execute
 from services.preview_policy import PREVIEW_PRESET
 from services.storage import get_storage
@@ -149,8 +150,9 @@ async def process_one() -> bool:
             color_management=result.get("color_policy") or {}
             if color_management:
                 metadata["color_policy"]=color_management
-                if metadata.get("color_transfer")!=color_management.get("output_transfer"):
-                    raise RuntimeError("render QC failed: output transfer does not match the selected color policy")
+                mismatches=delivery_color_mismatches(metadata,color_management)
+                if mismatches:
+                    raise RuntimeError("render QC failed: output color tags do not match the selected policy ("+", ".join(mismatches)+")")
             audio_mastering = result.get("audio_mastering") or {}
             if audio_mastering:
                 metadata = {
