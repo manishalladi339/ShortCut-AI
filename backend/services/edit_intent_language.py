@@ -103,3 +103,72 @@ async def interpret_edit(instruction: str, locale: str, *, context: dict | None 
         return parse_interpretation(content)
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
         raise ValueError("The multilingual AI could not safely prepare this edit. Try a simpler request or check your API configuration.") from exc
+
+
+# Exact whole-request fast path. Never substring-match a casual compound or
+# scoped instruction. Everything else uses the contextual language adapter.
+_DIRECT_EDITS = {
+    "en": {
+        "make captions smaller": "make captions smaller",
+        "make the captions smaller": "make captions smaller",
+        "make captions larger": "make captions larger",
+        "make the captions larger": "make captions larger",
+        "make captions bigger": "make captions larger",
+        "make captions static": "make captions static",
+        "make captions pop": "make captions pop",
+        "lower the music": "lower the music",
+        "raise the music": "raise the music",
+        "mute the music": "mute the music",
+        "remove the music": "remove the music",
+    },
+    "hi": {
+        "कैप्शन छोटे करो": "make captions smaller",
+        "कैप्शन बड़े करो": "make captions larger",
+        "म्यूजिक कम करो": "lower the music",
+        "म्यूजिक बंद करो": "mute the music",
+    },
+    "te": {
+        "క్యాప్షన్లు చిన్నగా చేయండి": "make captions smaller",
+        "క్యాప్షన్లు పెద్దగా చేయండి": "make captions larger",
+        "మ్యూజిక్ తగ్గించండి": "lower the music",
+        "మ్యూజిక్ మ్యూట్ చేయండి": "mute the music",
+    },
+    "ta": {
+        "கேப்ஷன்களை சிறியதாக்குங்க": "make captions smaller",
+        "கேப்ஷன்களை பெரியதாக்குங்க": "make captions larger",
+        "மியூசிக்கை குறைங்க": "lower the music",
+        "மியூசிக்கை மியூட் பண்ணுங்க": "mute the music",
+    },
+    "kn": {
+        "ಕ್ಯಾಪ್ಷನ್ ಚಿಕ್ಕದಾಗಿಸಿ": "make captions smaller",
+        "ಕ್ಯಾಪ್ಷನ್ ದೊಡ್ಡದಾಗಿಸಿ": "make captions larger",
+        "ಮ್ಯೂಸಿಕ್ ಕಡಿಮೆ ಮಾಡಿ": "lower the music",
+        "ಮ್ಯೂಸಿಕ್ ಮ್ಯೂಟ್ ಮಾಡಿ": "mute the music",
+    },
+    "ml": {
+        "ക്യാപ്ഷൻ ചെറുതാക്കൂ": "make captions smaller",
+        "ക്യാപ്ഷൻ വലുതാക്കൂ": "make captions larger",
+        "മ്യൂസിക് കുറയ്ക്കൂ": "lower the music",
+        "മ്യൂസിക് മ്യൂട്ട് ചെയ്യൂ": "mute the music",
+    },
+}
+_DIRECT_REVIEW = {
+    "en": "Review this change before applying: ",
+    "hi": "लागू करने से पहले यह बदलाव देखें: ",
+    "te": "అమలు చేసే ముందు ఈ మార్పును చూడండి: ",
+    "ta": "செயல்படுத்தும் முன் இந்த மாற்றத்தைப் பாருங்க: ",
+    "kn": "ಅನ್ವಯಿಸುವ ಮೊದಲು ಈ ಬದಲಾವಣೆಯನ್ನು ನೋಡಿ: ",
+    "ml": "പ്രയോഗിക്കുന്നതിന് മുമ്പ് ഈ മാറ്റം പരിശോധിക്കൂ: ",
+}
+
+
+def direct_edit_instruction(instruction: str, locale: str | None):
+    """Cheap exact commands with no provider call and normal review required."""
+    import unicodedata
+    language=locale or "en"
+    normalized=unicodedata.normalize("NFC",instruction).strip().casefold()
+    normalized=" ".join(normalized.split()).rstrip(".!।").strip()
+    command=_DIRECT_EDITS.get(language,{}).get(normalized)
+    if command is None:
+        return None
+    return command,_DIRECT_REVIEW[language]+instruction.strip()
