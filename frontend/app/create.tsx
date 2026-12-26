@@ -42,8 +42,8 @@ export default function CreateVideo() {
   const [id,setId]=useState<string|undefined>(params.id);
   const [picked,setPicked]=useState<Picked[]>([]); const [assets,setAssets]=useState<Asset[]>([]);
   const [musicId,setMusicId]=useState<string|null>(null);
-  const [reference,setReference]=useState<Picked|null>(null);
-  const [referenceId,setReferenceId]=useState<string|null>(null);
+  const [references,setReferences]=useState<Picked[]>([]);
+  const [referenceIds,setReferenceIds]=useState<string[]>([]);
   const [referenceRights,setReferenceRights]=useState(false);
   const [savedReferences,setSavedReferences]=useState<Asset[]>([]);
   const [idea,setIdea]=useState(""); const [change,setChange]=useState("");
@@ -68,7 +68,7 @@ export default function CreateVideo() {
   const [voiceBusy,setVoiceBusy]=useState(false);
   const busy=phase!==null||loading||voiceBusy;
   useEffect(()=>{if(!params.id||!user)return; let live=true; const projectId=params.id;
-    void Promise.all([assetsApi.list({project_id:projectId,limit:100,include_references:true}),projectStateApi.get(projectId),exportsApi.list(projectId),projectsApi.get(projectId)]).then(([a,s,e,p])=>{if(live){setAssets(a.items);setReferenceId(a.items.find(x=>x.purpose==="reference"&&x.upload_status==="uploaded")?.id??null);setState(s);setSelectedSequenceId(s.active_sequence_id);setArtifacts(e);setIdea(p.prompt??"");setResult(findArtifact(e,s,s.active_sequence_id));}}).catch(e=>{if(live)setError(message(e));}).finally(()=>{if(live)setLoading(false);});
+    void Promise.all([assetsApi.list({project_id:projectId,limit:100,include_references:true}),projectStateApi.get(projectId),exportsApi.list(projectId),projectsApi.get(projectId)]).then(([a,s,e,p])=>{if(live){setAssets(a.items);setReferenceIds(a.items.filter(x=>x.purpose==="reference"&&x.upload_status==="uploaded"&&x.processing_status==="ready").slice(0,1).map(x=>x.id));setState(s);setSelectedSequenceId(s.active_sequence_id);setArtifacts(e);setIdea(p.prompt??"");setResult(findArtifact(e,s,s.active_sequence_id));}}).catch(e=>{if(live)setError(message(e));}).finally(()=>{if(live)setLoading(false);});
     return()=>{live=false;};
   },[params.id,user]);
   useEffect(()=>{if(!user)return;let live=true;
@@ -127,13 +127,12 @@ export default function CreateVideo() {
   async function chooseReference(){
     try{
       setError("");
-      const r=await DocumentPicker.getDocumentAsync({type:["video/*"],multiple:false,copyToCacheDirectory:true});
+      const r=await DocumentPicker.getDocumentAsync({type:["video/*"],multiple:true,copyToCacheDirectory:true});
       if(r.canceled)return;
-      const a=r.assets[0];
-      if(!a)return;
-      if((a.size??0)>150*1024*1024){setError(t("referenceSize"));return;}
-      setReference({uri:a.uri,name:a.name,mime:a.mimeType??"video/mp4",size:a.size??0,kind:"video"});
-      setReferenceId(null);setReferenceRights(false);
+      if(r.assets.some(a=>(a.size??0)>150*1024*1024)){setError(t("referenceSize"));return;}
+      const additions=r.assets.filter(a=>!references.some(p=>p.uri===a.uri)).map(a=>({uri:a.uri,name:a.name,mime:a.mimeType??"video/mp4",size:a.size??0,kind:"video" as const}));
+      if(referenceIds.length+references.length+additions.length>3){setError(t("referenceLimit"));return;}
+      setReferences(old=>[...old,...additions]);setReferenceRights(false);
     }catch(e){setError(message(e));}
   }
   async function uploadReference(projectId:string,file:Picked){
@@ -146,7 +145,7 @@ export default function CreateVideo() {
       if(asset.processing_job_id)await waitJob(asset.processing_job_id);
       const ready=await assetsApi.get(ticket.asset_id);
       if(ready.processing_status!=="ready")throw new Error(t("referenceSize"));
-      setReference(null);setReferenceId(ready.id);setSavedReferences(old=>[ready,...old.filter(a=>a.id!==ready.id)]);
+      setReferences(old=>old.filter(p=>p.uri!==file.uri));setReferenceIds(old=>[...new Set([...old,ready.id])]);setSavedReferences(old=>[ready,...old.filter(a=>a.id!==ready.id)]);
       return ready.id;
     }catch(e){
       // Do not delete a reference whose confirmation succeeded before a
@@ -204,7 +203,7 @@ export default function CreateVideo() {
   async function create(mode:"ai"|"basic"|"render", briefOverride?:string){
     const brief=briefOverride??idea;
     if(busy||inFlight.current)return;
-    if(mode==="ai"&&reference&&!referenceRights){setError(t("referenceRights"));return;}
+    if(mode==="ai"&&references.length&&!referenceRights){setError(t("referenceRights"));return;}
     inFlight.current=true;
     setError("");setProposal(null);setClarification(null);setAnswer("");setPhase("upload");
     let projectId=id;
@@ -253,8 +252,8 @@ export default function CreateVideo() {
         setPicked(old=>old.filter(x=>x.uri!==file.uri));
       }
       setUploadProgress(null);
-      let selectedReferenceId=referenceId;
-      if(mode==="ai"&&reference)selectedReferenceId=await uploadReference(projectId,reference);
+      const selectedReferenceIds=[...referenceIds];
+      if(mode==="ai")for(const file of references){const rid=await uploadReference(projectId,file);if(!selectedReferenceIds.includes(rid))selectedReferenceIds.push(rid);}
       let list=(await assetsApi.list({project_id:projectId,limit:100,include_references:true})).items;
       for(const asset of list.filter(a=>a.purpose!=="reference"&&a.processing_status!=="ready"&&a.upload_status==="uploaded")){
         if(asset.processing_job_id)await waitJob(asset.processing_job_id);
@@ -287,7 +286,7 @@ export default function CreateVideo() {
           if(existing?.status!=="completed"){const job=await intelligenceApi.analyze(a.id);await waitJob(job.job_id);}
         }
         setPhase("plan");
-        const request={reference_asset_id:selectedReferenceId??undefined,music_asset_id:selectedMusicId??undefined,objective:brief.trim()||undefined,locale:locale??undefined,director_mode:visuals.length>2?"multi_asset" as const:"standard" as const,target_duration_sec:45,max_clips:12,include_captions:true,remove_dead_air:true,smart_reframe:true,music_ducking:true};
+        const request={reference_asset_ids:selectedReferenceIds,music_asset_id:selectedMusicId??undefined,objective:brief.trim()||undefined,locale:locale??undefined,director_mode:visuals.length>2?"multi_asset" as const:"standard" as const,target_duration_sec:45,max_clips:12,include_captions:true,remove_dead_air:true,smart_reframe:true,music_ducking:true};
         try{
           const plan=await aiPlansApi.create(projectId,request);
           // The user's Create action authorizes initial draft only. Never replace an existing timeline.
@@ -450,31 +449,35 @@ export default function CreateVideo() {
           <Text style={[typography.bodyMed,{color:colors.textHigh}]}>{t("referenceTitle")}</Text>
           <Text style={{color:colors.textMedium}}>{t("referenceHelp")}</Text>
           <Button testID="reference-picker" label={t("referenceChoose")} variant="secondary" disabled={busy} onPress={chooseReference}/>
-          {reference&&<>
-            <Text style={{color:colors.textHigh}} numberOfLines={1}>{reference.name}</Text>
-            <Pressable accessibilityRole="checkbox" accessibilityState={{checked:referenceRights}} disabled={busy}
+          {references.map(p=><View key={p.uri} style={{flexDirection:"row",gap:8}}>
+            <Text style={{flex:1,color:colors.textHigh}} numberOfLines={1}>{p.name}</Text>
+            <Pressable disabled={busy} onPress={()=>{setReferences(old=>old.filter(x=>x.uri!==p.uri));setReferenceRights(false);}}><Text style={{color:colors.aiAccent}}>{t("remove")}</Text></Pressable>
+          </View>)}
+          {references.length>0&&<Pressable accessibilityRole="checkbox" accessibilityState={{checked:referenceRights}} disabled={busy}
               onPress={()=>setReferenceRights(x=>!x)}>
               <Text style={{color:colors.textHigh}}>{referenceRights?"☑":"☐"} {t("referenceRights")}</Text>
-            </Pressable>
-            <Button label={t("remove")} variant="secondary" disabled={busy} onPress={()=>{setReference(null);setReferenceRights(false);}}/>
-          </>}
-          {!reference&&savedReferences.map(a=>
+            </Pressable>}
+          {savedReferences.map(a=>
             <View key={a.id} style={{gap:6}}>
-              <Pressable accessibilityRole="radio" accessibilityState={{checked:referenceId===a.id}} disabled={busy} onPress={()=>setReferenceId(a.id)}>
-                <Text style={{color:colors.textHigh}}>{referenceId===a.id?"●":"○"} {a.filename}</Text>
+              <Pressable accessibilityRole="checkbox" accessibilityState={{checked:referenceIds.includes(a.id)}} disabled={busy} onPress={()=>{
+                if(referenceIds.includes(a.id))setReferenceIds(old=>old.filter(x=>x!==a.id));
+                else if(referenceIds.length+references.length>=3)setError(t("referenceLimit"));
+                else setReferenceIds(old=>[...old,a.id]);
+              }}>
+                <Text style={{color:colors.textHigh}}>{referenceIds.includes(a.id)?"☑":"☐"} {a.filename}</Text>
               </Pressable>
-              <Pressable disabled={busy} onPress={async()=>{try{await assetsApi.remove(a.id);setAssets(old=>old.filter(x=>x.id!==a.id));setSavedReferences(old=>old.filter(x=>x.id!==a.id));if(referenceId===a.id)setReferenceId(null);}catch(e){setError(message(e));}}}>
+              <Pressable disabled={busy} onPress={async()=>{try{await assetsApi.remove(a.id);setAssets(old=>old.filter(x=>x.id!==a.id));setSavedReferences(old=>old.filter(x=>x.id!==a.id));setReferenceIds(old=>old.filter(x=>x!==a.id));}catch(e){setError(message(e));}}}>
                 <Text style={{color:colors.aiAccent}}>{t("remove")}</Text>
               </Pressable>
             </View>)}
-          {referenceId&&<Button label={t("referenceClear")} variant="secondary" disabled={busy} onPress={()=>setReferenceId(null)}/>}
+          {(referenceIds.length>0||references.length>0)&&<Button label={t("referenceClear")} variant="secondary" disabled={busy} onPress={()=>{setReferenceIds([]);setReferences([]);setReferenceRights(false);}}/>}
         </View>
         <Text style={[typography.bodyMed,{color:colors.textHigh}]}>{t("idea")}</Text>
         <TextInput testID="create-idea" value={idea} onChangeText={setIdea} editable={!busy} multiline maxLength={1800} placeholder={t("placeholder")} placeholderTextColor={colors.textLow} style={{color:colors.textHigh,backgroundColor:colors.surface1,padding:16,borderRadius:14,minHeight:100,fontSize:17,textAlignVertical:"top"}}/>
         {Platform.OS==="ios"&&<VoiceInstruction projectId={id} disabled={phase!==null||loading} onBusy={setVoiceBusy} onText={text=>setIdea(old=>(old.trim()?old.trim()+" "+text:text).slice(0,1800))}/>}
         <Text style={{color:colors.textMedium}}>{t("repurposeHint")}</Text>
         {clarification?.kind==="create"&&<View style={{padding:14,borderRadius:12,backgroundColor:colors.surface1,gap:6}}><Text style={{color:colors.textHigh,fontSize:16}}>{clarification.question}</Text><TextInput value={answer} onChangeText={setAnswer} editable={!busy} placeholder={t("answer")} placeholderTextColor={colors.textLow} style={{color:colors.textHigh,padding:12,fontSize:16,borderRadius:8,backgroundColor:colors.bg}}/><Button label={t("reply")} disabled={busy||!answer.trim()} onPress={()=>void answerQuestion()}/></View>}
-        <Button testID="create-ai-button" label={t("automatic")} disabled={busy||Boolean(reference&&!referenceRights)} onPress={()=>create("ai")}/>
+        <Button testID="create-ai-button" label={t("automatic")} disabled={busy||Boolean(references.length&&!referenceRights)} onPress={()=>create("ai")}/>
         <Button testID="create-basic-button" label={t("basic")} variant="secondary" disabled={busy} onPress={()=>create("basic")}/>
         <Text style={{color:colors.textMedium}}>{t("basicHelp")}</Text>
       </>}
