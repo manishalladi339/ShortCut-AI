@@ -32,6 +32,7 @@ class ConstrainedEditOperation(BaseModel):
         "set_clip_properties",
         "scope_music_volume",
         "create_variant",
+        "add_reviewed_voiceover",
         "update_caption",
         "translate_caption",
         "remove_caption",
@@ -42,7 +43,7 @@ class ConstrainedEditOperation(BaseModel):
         "set_motion_keyframes",
         "set_clip_transition",
     ]
-    component: Literal["story", "broll", "music", "captions"]
+    component: Literal["story", "broll", "music", "captions", "narration"]
     payload: dict[str, Any]
     reason: str
 
