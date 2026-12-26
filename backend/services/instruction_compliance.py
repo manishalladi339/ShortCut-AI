@@ -78,6 +78,8 @@ def inspect_requirements(*, operations, body, ticks_per_second):
         issue("intent.literal_overlay","The exact title text supplied by the creator was changed.")
     if bool(body.music_asset_id) != bool(music) or any(c.get("asset_id") != body.music_asset_id for c in music):
         issue("intent.music","The proposed music differs from the selected music asset.")
+    if body.music_beat_sync and not any((c.get("metadata") or {}).get("music_alignment",{}).get("status")=="measured_onset_alignment" for c in music):
+        issue("intent.music_alignment","Reliable beat alignment was unavailable; original music timing is retained.", "warning")
     for cue in captions:
         if cue["start"] < 0 or cue["duration"] <= 0 or cue["start"]+cue["duration"] > end:
             issue("intent.caption_bounds","A caption falls outside the primary edited video.")
