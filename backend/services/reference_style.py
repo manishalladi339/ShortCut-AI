@@ -142,6 +142,53 @@ async def load_reference_style(user_id, asset_id):
     return profile
 
 
+def blend_reference_profiles(profiles):
+    """Combine measured pace and shared aesthetics, not reference content.
+
+    Equal weighting by reference, independent of duration. Conflicting
+    categorical choices fall back to safe neutral/unknown rather than
+    silently choosing a grade or caption style from an arbitrary file.
+    """
+    if not 1 <= len(profiles) <= 3:
+        raise ValueError("Choose one to three reference videos")
+    if len(profiles)==1:
+        return profiles[0]
+    shots=[float(p["median_shot_sec"]) for p in profiles]
+    if any(not math.isfinite(s) or not .15<=s<=90 for s in shots):
+        raise ValueError("Invalid reference shot measurement")
+    median=statistics.median(shots)
+    visual=[validate_visual_style(p) for p in profiles]
+    shared={}
+    for key in CHOICES:
+        values={p[key] for p in visual}
+        shared[key]=next(iter(values)) if len(values)==1 else (
+            "natural" if key=="color_grade" else "mixed" if key=="framing" else "unknown")
+    return {"version": VERSION, "reference_count":len(profiles),
+            "blend_policy":"equal_reference_weight_consensus",
+            "median_shot_sec":round(median,3),
+            "pace":"fast" if median<=2 else "moderate" if median<=5 else "slow",
+            **shared}
+
+
+async def load_blended_reference_style(user_id, asset_ids):
+    if not 1<=len(asset_ids)<=3 or len(set(asset_ids))!=len(asset_ids):
+        raise error("Choose one to three distinct reference videos.")
+    # Validate every reference before any new analysis/provider expenditure.
+    db=get_db()
+    for asset_id in asset_ids:
+        row=await db.assets.find_one({"id":asset_id,"user_id":user_id,
+            "purpose":"reference","processing_status":"ready"},{"_id":1})
+        if not row:
+            raise error("Every reference must be a ready video you uploaded.",409)
+    profiles=[]
+    for asset_id in asset_ids:
+        profiles.append(await load_reference_style(user_id,asset_id))
+    try:
+        return blend_reference_profiles(profiles)
+    except (ValueError,TypeError,KeyError) as exc:
+        raise error("The reference styles could not be combined safely.",422) from exc
+
+
 def director_hint(profile):
     return ("Optional generic reference aesthetic; obey explicit user requests first. "
             f"Cut pace: {profile['pace']}; typical shot {profile['median_shot_sec']:.2f}s. "
