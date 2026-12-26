@@ -1299,6 +1299,13 @@ def apply_constrained_operations(
         op = operation.get("operation")
         component = operation.get("component")
 
+        if op == "add_reviewed_voiceover":
+            if component!="narration" or len(operations)!=1:
+                raise ValueError("Narration and its disclosure must be applied together.")
+            from services.voiceover_revision import apply_voiceover_revision
+            apply_voiceover_revision(sequence,payload)
+            continue
+
         if op == "create_variant":
             if component!="story" or len(operations)!=1 or set(payload)!={"sequence_id","variant_id"}:
                 raise ValueError("Invalid variant operation")
