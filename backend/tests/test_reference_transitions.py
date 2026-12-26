@@ -63,3 +63,13 @@ def test_decoded_boundary_fade_measurement_from_video(tmp_path):
     frames=decode_boundary(source,4,2)
     measured=measure_fade(frames[::-1])
     assert measured is not None and .6<=measured<=1.1
+
+
+def test_reference_boundary_fade_does_not_conflict_with_existing_broll():
+    ops=[{"operation":"add_clip","payload":{"timeline_start":0,"duration":5000}},
+         {"operation":"add_clip","payload":{"timeline_start":5000,"duration":5000}},
+         {"operation":"add_broll_overlay","payload":{"timeline_start":0,"duration":2000}}]
+    before=copy.deepcopy(ops)
+    apply_boundary_fades(ops,{"opening_fade_sec":1,"closing_fade_sec":1},1000)
+    assert ops[0]==before[0] and ops[2]==before[2]
+    assert ops[1]["payload"]["transition_out"]=={"kind":"fade","duration":750}
