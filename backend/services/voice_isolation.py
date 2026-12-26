@@ -7,7 +7,6 @@ install a vetted Demucs runtime and provide a trusted read-only model repository
 from __future__ import annotations
 
 import math
-import os
 import shutil
 import subprocess
 import wave
