@@ -68,3 +68,10 @@ only through explicit user decisions, and never fabricate missing speech.
   subject observations. Sparse/ambiguous motion falls back to contain framing;
   this is not dense tracking. Recompute on each retained clip after cuts.
 - QA cannot heuristically retime captions with measured speech provenance.
+
+## Sixth implementation batch
+- Compatible same-transfer PQ footage now uses native 10-bit HEVC alongside
+  HLG. Fade and slide transitions no longer unconditionally force SDR for
+  those sources. Mixed spaces, rotation, opacity, and artistic grades remain
+  on SDR; HDR mastering/dynamic metadata and physical playback are not certified.
+- Regression tests cover decoded PQ fidelity and post-fade colour retention.

@@ -37,29 +37,43 @@ HLG_ENCODER_TAGS = (
 )
 
 
-def preserve_hlg(clips, source_colors):
-    """Use native HLG for compatible ungraded 10-bit HLG video-only plans.
+PQ_FRAME_TAGS = HLG_FRAME_TAGS.replace("arib-std-b67", "smpte2084")
+PQ_ENCODER_TAGS = tuple("smpte2084" if value == "arib-std-b67" else value
+                        for value in HLG_ENCODER_TAGS)
 
-    Mixed color spaces, stills, alpha effects, rotation and artistic grades
-    currently use the SDR compositor. Dolby Vision dynamic metadata is not
-    preserved; the compatible HLG base layer is retained.
+
+def native_hdr_transfer(clips, source_colors):
+    """Keep the tagged 10-bit base layer for compatible same-transfer HDR.
+
+    Mixed transfer/primaries, still images, rotation, opacity and creative
+    grades use the SDR pipeline. Fade and slide transitions can use the
+    existing YUV alpha/position filters without a forced SDR conversion.
+    Dynamic Dolby Vision and static mastering metadata are not reproduced.
     """
     if not clips:
-        return False
+        return None
+    transfer = None
     for clip in clips:
         metadata = source_colors.get(clip.source_storage_key, {})
-        if (metadata.get("color_transfer") != "arib-std-b67"
+        current = metadata.get("color_transfer")
+        if (current not in {"arib-std-b67", "smpte2084"}
                 or metadata.get("color_primaries") != "bt2020"
                 or metadata.get("color_space") != "bt2020nc"
                 or metadata.get("color_range") != "tv"):
-            return False
+            return None
+        if transfer and current != transfer:
+            return None
+        transfer = current
         if clip.metadata.get("_asset_kind") == "image":
-            return False
+            return None
         if clip.metadata.get("reference_color_grade", "natural") != "natural":
-            return False
+            return None
         transform = clip.metadata.get("_transform") or {}
         if float(transform.get("rotation_deg", 0)) or float(transform.get("opacity", 1)) != 1:
-            return False
-        if clip.transition_in or clip.transition_out:
-            return False
-    return True
+            return None
+    return transfer
+
+
+def preserve_hlg(clips, source_colors):
+    """Compatibility helper for older callers."""
+    return native_hdr_transfer(clips, source_colors) == "arib-std-b67"

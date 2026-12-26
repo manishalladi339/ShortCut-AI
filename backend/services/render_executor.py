@@ -31,7 +31,8 @@ from services.caption_rendering import build_ass_document
 from services.storage import materialize
 from services.media_probe import probe
 from services.video_color import (hdr_to_sdr_filter, SDR_FRAME_TAGS, SDR_ENCODER_TAGS,
-                                  HLG_FRAME_TAGS, HLG_ENCODER_TAGS, preserve_hlg)
+                                  HLG_FRAME_TAGS, HLG_ENCODER_TAGS, PQ_FRAME_TAGS, PQ_ENCODER_TAGS,
+                                  native_hdr_transfer)
 
 
 class RenderExecutionError(RuntimeError):
@@ -397,15 +398,18 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                 else:
                     command.extend(["-i", str(source)])
 
-            native_hlg = preserve_hlg(ordered_visuals, source_colors)
-            frame_tags = HLG_FRAME_TAGS if native_hlg else SDR_FRAME_TAGS
-            encoder_tags = HLG_ENCODER_TAGS if native_hlg else SDR_ENCODER_TAGS
-            codec = "libx265" if native_hlg else "libx264"
-            pixel_format = "yuv420p10le" if native_hlg else "yuv420p"
-            encoder_options = ["-x265-params", "pools=2:frame-threads=2:log-level=error"] if native_hlg else []
-            if native_hlg:
+            hdr_transfer = native_hdr_transfer(ordered_visuals, source_colors)
+            native_hdr = hdr_transfer is not None
+            frame_tags = (HLG_FRAME_TAGS if hdr_transfer == "arib-std-b67" else
+                          PQ_FRAME_TAGS if native_hdr else SDR_FRAME_TAGS)
+            encoder_tags = (HLG_ENCODER_TAGS if hdr_transfer == "arib-std-b67" else
+                            PQ_ENCODER_TAGS if native_hdr else SDR_ENCODER_TAGS)
+            codec = "libx265" if native_hdr else "libx264"
+            pixel_format = "yuv420p10le" if native_hdr else "yuv420p"
+            encoder_options = ["-x265-params", "pools=2:frame-threads=2:log-level=error"] if native_hdr else []
+            if native_hdr:
                 # Start with a tagged 10-bit canvas and keep YUV data in its
-                # original HLG transfer/matrix through composition.
+                # original HDR transfer/matrix through composition.
                 command[5] += f",format=yuv420p10le,{frame_tags}"
             else:
                 command[5] += f",format=yuv420p,{frame_tags}"
@@ -448,11 +452,11 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                 from services.reference_style import COLOR_FILTERS
                 grade = COLOR_FILTERS.get(str(clip.metadata.get("reference_color_grade", "natural")))
                 source_color = source_colors.get(clip.source_storage_key, {})
-                hdr_filter = "" if native_hlg else hdr_to_sdr_filter(source_color)
+                hdr_filter = "" if native_hdr else hdr_to_sdr_filter(source_color)
                 # Keep already compatible video in YUV. An unnecessary RGB
                 # round trip can change luma/chroma, especially across FFmpeg
                 # builds. Use RGBA only when the input/effect needs it.
-                direct_yuv = native_hlg or (
+                direct_yuv = native_hdr or (
                     not grade and abs(rotation) <= 0.000001 and opacity == 1
                     and (bool(hdr_filter) or (
                         source_color.get("color_space") == "bt709"
@@ -470,7 +474,7 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                     + (grade + "," if grade else "")
                     + f"scale={plan.width}:{plan.height}:force_original_aspect_ratio=decrease,"
                     f"scale=w='iw*({scale_expr})':h='ih*({scale_expr})':eval=frame,"
-                    + ("format=yuva420p10le," if native_hlg else "format=yuva420p," if direct_yuv else "format=rgba,")
+                    + ("format=yuva420p10le," if native_hdr else "format=yuva420p," if direct_yuv else "format=rgba,")
                 )
                 if abs(rotation) > 0.000001:
                     visual_filter += (
@@ -525,7 +529,7 @@ def execute(plan: RenderPlan, output_path: Path, *, preview: bool = False) -> di
                     f"overlay=x='{overlay_x_expr}':"
                     f"y='{overlay_y_expr}':"
                     "eval=frame:eof_action=pass:shortest=0"
-                    + (":format=yuv420p10" if native_hlg else "")
+                    + (":format=yuv420p10" if native_hdr else "")
                     + f"[{out_label}]"
                 )
                 current_video = out_label
