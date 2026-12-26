@@ -592,6 +592,7 @@ def analyze_export(
     plan: RenderPlan,
     *,
     audio_mastering: dict | None = None,
+    color_management: dict | None = None,
 ) -> dict:
     issues, checks = analyze_plan_quality(plan)
     try:
@@ -630,6 +631,23 @@ def analyze_export(
     issues.extend(mastering_issues)
     checks.extend(mastering_checks)
 
+    if color_management:
+        color_issues=[]
+        if color_management.get("dolby_vision_source_count"):
+            color_issues.append(_issue("color.dolby_base_only","warning","timeline",
+                "Dolby Vision sources were edited using their compatible base layer; dynamic Dolby Vision metadata is not retained.",
+                suggested_action="Review the preview on the target display before approving."))
+        if color_management.get("hdr_tone_mapped_to_sdr"):
+            color_issues.append(_issue("color.hdr_normalized","warning","timeline",
+                "HDR footage was tone-mapped to the common SDR delivery space. Highlights may appear different on HDR displays.",
+                suggested_action="Review the converted footage before approving."))
+        if color_management.get("unknown_color_tags_count"):
+            color_issues.append(_issue("color.source_tags_unknown","warning","timeline",
+                "Some source color tags are missing or unspecified; exact color fidelity cannot be verified."))
+        issues.extend(color_issues)
+        checks.append({"id":"color_management","status":"warning" if color_issues else "passed",
+            "summary":"Output color policy recorded; perceptual fidelity requires review.",
+            "details":color_management})
     errors = sum(issue["severity"] == "error" for issue in issues)
     warnings = sum(issue["severity"] == "warning" for issue in issues)
     status = "failed" if errors else "warnings" if warnings else "passed"
