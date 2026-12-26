@@ -42,6 +42,7 @@ from services.project_intelligence import (
     latest_records_per_asset,
 )
 from services.reframing import build_reframe_suggestion
+from services.dense_tracking import refine_subject_reframe
 from services.rhythm_editing import map_rhythm_to_timeline, snap_forward_to_rhythm
 from services.semantic_search import cosine_similarity
 from services.silence_editing import snap_outward_to_silence
@@ -550,12 +551,12 @@ async def build_plan(
             # Motion keyframes belong to the individual retained clip, not
             # the pre-compaction source window. Recompute for each part.
             if body.smart_reframe and not action_mode:
-                reframe = build_reframe_suggestion(
-                    record=record, start=float(source_segment["start"]),
-                    end=float(source_segment["end"]), source_width=asset.get("width"),
-                    source_height=asset.get("height"), target_width=int(sequence["width"]),
-                    target_height=int(sequence["height"]),
+                reframe = await refine_subject_reframe(
+                    record, asset, float(source_segment["start"]), float(source_segment["end"]),
+                    int(sequence["width"]), int(sequence["height"]),
                 )
+                if part_index == 0:
+                    candidate["reframe_suggestion"] = reframe
             source_start = round(
                 float(source_segment["start"]) * ticks_per_second
             )
