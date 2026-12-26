@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 
 
-def inspect_requirements(*, operations, body, ticks_per_second):
+def inspect_requirements(*, operations, body, ticks_per_second, expected_full_sources=None):
     issues = []
     def issue(code, message, severity="error"):
         if not any(row["code"] == code for row in issues):
@@ -24,9 +24,26 @@ def inspect_requirements(*, operations, body, ticks_per_second):
     narration = [op["payload"] for op in operations if op["operation"] == "add_voiceover"]
     music = [op["payload"] for op in operations if op["operation"] == "add_music_bed"]
     end = max((c["timeline_start"]+c["duration"] for c in video), default=0)
-    duration = end/ticks_per_second
+    actual_duration = end/ticks_per_second
     if not video or end <= 0:
         issue("intent.empty_timeline","No playable source footage was selected.")
+    if body.preserve_all_source:
+        ordered=sorted(video,key=lambda c:c["timeline_start"])
+        cursor=0
+        seen=[]
+        for clip in ordered:
+            meta=clip.get("metadata") or {}
+            if (not meta.get("preserve_all_source") or clip.get("source_start")!=0
+                or clip.get("source_duration")!=clip.get("duration") or clip.get("playback_rate",1)!=1
+                or clip["timeline_start"]!=cursor or clip.get("transition_in") or clip.get("transition_out")
+                or meta.get("reframe")):
+                issue("intent.preserve_source","Full-source editing must retain complete footage, source order and original timing.")
+            seen.append((clip.get("asset_id"),clip.get("source_duration")))
+            cursor+=clip["duration"]
+        if len(visual)!=len(video) or len({a for a,_ in seen})!=len(seen):
+            issue("intent.preserve_source","Full-source editing must not duplicate or obscure original footage.")
+        if expected_full_sources is not None and seen!=list(expected_full_sources):
+            issue("intent.preserve_source","One or more original sources were omitted, shortened or reordered.")
     if body.required_visual_action:
         for clip in visual:
             meta=clip.get("metadata") or {}
@@ -39,7 +56,7 @@ def inspect_requirements(*, operations, body, ticks_per_second):
                 issue("intent.action_only","Selected footage is not contained in the verified sampled action range.")
     if body.exact_duration and end != round(body.target_duration_sec*ticks_per_second):
         issue("intent.exact_duration","The requested exact duration cannot be achieved with this grounded edit. Try a different duration or allow an approximate edit.")
-    elif abs(duration-body.target_duration_sec) > max(2.,body.target_duration_sec*.15):
+    elif abs(actual_duration-body.target_duration_sec) > max(2.,body.target_duration_sec*.15):
         issue("intent.duration_variance",
               "The edit duration differs from the requested target; review the actual length.", "warning")
     if body.exact_cut_count is not None:
@@ -130,5 +147,5 @@ def inspect_requirements(*, operations, body, ticks_per_second):
         if cue["start"] < 0 or cue["duration"] <= 0 or cue["start"]+cue["duration"] > end:
             issue("intent.caption_bounds","A caption falls outside the primary edited video.")
     return {"status":"failed" if any(i["severity"]=="error" for i in issues) else
-            "warnings" if issues else "passed", "actual_duration_sec":round(duration,3),
+            "warnings" if issues else "passed", "actual_duration_sec":round(actual_duration,3),
             "target_duration_sec":body.target_duration_sec, "issues":issues}
