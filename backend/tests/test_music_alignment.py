@@ -118,3 +118,18 @@ def test_alignment_with_explicit_visual_retiming_passes_independent_compliance()
     assert inspect_requirements(operations=ops,body=body,ticks_per_second=1000)["status"]=="passed"
     unauthorized=body.model_copy(update={"music_retime_visuals":False})
     assert inspect_requirements(operations=ops,body=unauthorized,ticks_per_second=1000)["status"]=="failed"
+
+
+def test_single_cut_can_match_reliably_measured_music_without_retiming():
+    start,report=optimize_music_start([1.2],[.5*i for i in range(1,13)],
+                                    start=0,duration=4,available=6)
+    assert start==pytest.approx(.3)
+    assert report["matched_cuts"]==report["total_cuts"]==1
+    assert report["status"]=="measured_onset_alignment"
+
+
+def test_one_transient_never_certifies_two_adjacent_cuts():
+    from services.music_alignment import count_distinct_onset_matches
+    assert count_distinct_onset_matches([.95,1.05],[1.],.075)==1
+    assert count_distinct_onset_matches([.95,1.05],[.94,1.04],.075)==2
+    assert count_distinct_onset_matches([1.,2.],[1.,1.,2.],.075)==2
