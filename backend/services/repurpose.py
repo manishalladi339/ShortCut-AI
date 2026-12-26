@@ -513,6 +513,10 @@ async def generate_repurpose_sequences(project,state,body,user_id):
         raise fail(f"Request 2–{MAX_REPURPOSE_REELS} reels, each approximately 15–60 seconds.")
     if body.preserve_all_source:
         raise fail("Preserving every original frame requires a single chronological edit, not separate highlights.")
+    if body.audio_cleanup=="isolate_voice":
+        from services.voice_isolation import available
+        if not available():
+            raise fail("Voice isolation requires a locally provisioned model/runtime.",503)
     prefs=body.output_languages
     if prefs.caption_granularity=="word":
         raise fail("Batch repurposing currently supports phrase subtitles only.")
@@ -579,6 +583,12 @@ async def generate_repurpose_sequences(project,state,body,user_id):
         if not selected:
             raise fail("No distinct highlights met the requested length.")
         sequences=[create_sequence(row,asset,record,index+1,body.reel_count,body) for index,row in enumerate(selected)]
+        if body.audio_cleanup=="isolate_voice":
+            from services.voice_isolation import validate_budget, VoiceIsolationError
+            try:
+                validate_budget([c["source_duration"]/1000 for seq in sequences for t in seq["tracks"] if t["kind"]=="video" for c in t["clips"]])
+            except VoiceIsolationError as exc:
+                raise fail(str(exc)) from exc
         # Bound local tracking work across all reels. Existing sampled motion
         # remains available beyond this budget.
         tracking_budget=120.0
