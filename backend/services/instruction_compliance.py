@@ -95,6 +95,22 @@ def inspect_requirements(*, operations, body, ticks_per_second):
         issue("intent.music","The proposed music differs from the selected music asset.")
     if body.music_beat_sync and not any((c.get("metadata") or {}).get("music_alignment",{}).get("status")=="measured_onset_alignment" for c in music):
         issue("intent.music_alignment","Reliable beat alignment was unavailable; original music timing is retained.", "warning")
+    retimed=[c for c in video if "music_retime_original_duration" in (c.get("metadata") or {})]
+    if retimed and not body.music_retime_visuals:
+        issue("intent.unrequested_visual_retime","Visual beat retiming was applied without explicit permission.")
+    for clip in retimed:
+        meta=clip["metadata"]
+        duration=clip["duration"]
+        rate=float(clip.get("playback_rate",1))
+        if (not body.music_retime_visuals or body.output_languages.original_audio!="mute"
+            or meta.get("source_kind")!="visual" or clip.get("volume",1)!=0
+            or not .95<=rate<=1.05 or duration<=0
+            or not math.isclose(rate,clip.get("source_duration",0)/duration,abs_tol=1e-6)
+            or abs(clip["timeline_start"]-meta.get("music_retime_original_start",0))>round(.15*ticks_per_second)
+            or abs(clip["timeline_start"]+duration-meta.get("music_retime_original_start",0)-meta.get("music_retime_original_duration",0))>round(.15*ticks_per_second)):
+            issue("intent.invalid_visual_retime","Beat retiming exceeds the supported muted visual speed or cut displacement limits.")
+    if body.music_retime_visuals and not retimed:
+        issue("intent.visual_retime_unavailable","No safe visual cut adjustment improved the measured beat alignment; original timing was retained.","warning")
     reference_fades = [(c, side) for c in video for side in ("in","out")
                        if (c.get("metadata") or {}).get("reference_visual_only_fade_"+side)]
     if not body.reference_transitions and reference_fades:
