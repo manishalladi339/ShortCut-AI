@@ -120,3 +120,17 @@ def test_evaluation_rejects_untraceable_reframe_metadata():
     result = evaluate_plan(plan)
     assert result["all_operations_grounded"] is False
     assert result["smart_reframed_clip_count"] == 1
+
+
+
+def test_mixed_process_story_grounding_distinguishes_visual_and_spoken_units():
+    candidates=[{"asset_id":"a","unit_index":1,"source_kind":kind,
+        "start":0,"end":4,"process_evidence_key":"a:"+kind+":1"}
+        for kind in ("visual","transcript")]
+    plan={"candidates":candidates,"story_beats":[{"evidence_keys":
+        ["a:visual:1","a:transcript:1"]}],"operations":[
+        {"operation":"add_clip","payload":{"asset_id":"a","metadata":
+        {"source_unit_index":1,"source_kind":kind}}} for kind in ("visual","transcript")]}
+    r=evaluate_plan(plan)
+    assert r["all_operations_grounded"]
+    assert r["story_beats_grounded"]

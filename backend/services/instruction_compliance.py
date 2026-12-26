@@ -1,0 +1,64 @@
+"""Independent checks of structured edit requirements, without paid AI calls.
+
+This checks the proposed timeline rather than trusting the planner's summary.
+It cannot prove that the language adapter interpreted free text correctly,
+that translated text is faithful, or that the resulting story is compelling.
+"""
+from __future__ import annotations
+import math
+
+
+def inspect_requirements(*, operations, body, ticks_per_second):
+    issues = []
+    def issue(code, message, severity="error"):
+        if not any(row["code"] == code for row in issues):
+            issues.append({"code":code,"message":message,"severity":severity})
+
+    prefs = body.output_languages
+    video = [op["payload"] for op in operations if op["operation"] == "add_clip"]
+    visual = [op["payload"] for op in operations if op["operation"] in {"add_clip","add_broll_overlay"}]
+    captions = [op["payload"] for op in operations if op["operation"] == "add_caption"]
+    speech = [c for c in captions if (c.get("style") or {}).get("source") not in
+              {"generated_overlay","voiceover_disclosure"}]
+    overlays = [c for c in captions if (c.get("style") or {}).get("source") == "generated_overlay"]
+    narration = [op["payload"] for op in operations if op["operation"] == "add_voiceover"]
+    music = [op["payload"] for op in operations if op["operation"] == "add_music_bed"]
+    end = max((c["timeline_start"]+c["duration"] for c in video), default=0)
+    duration = end/ticks_per_second
+    if not video or end <= 0:
+        issue("intent.empty_timeline","No playable source footage was selected.")
+    if abs(duration-body.target_duration_sec) > max(2.,body.target_duration_sec*.15):
+        issue("intent.duration_variance",
+              "The edit duration differs from the requested target; review the actual length.", "warning")
+    if not body.include_captions and speech:
+        issue("intent.unrequested_captions","Speech subtitles were added despite the request to disable them.")
+    if body.include_captions and not speech and any((c.get("metadata") or {}).get("source_kind")=="transcript" or (c.get("metadata") or {}).get("speech_source") for c in video):
+        issue("intent.missing_captions","No speech subtitles could be produced from the available analysis.", "warning")
+    if body.include_captions and prefs.caption_language != "original":
+        for cue in speech:
+            style = cue.get("style") or {}
+            if style.get("output_language") != prefs.caption_language and style.get("original_language") != prefs.caption_language:
+                issue("intent.caption_language","A spoken subtitle lacks the requested language provenance.")
+    if not body.reference_color_grading and any((c.get("metadata") or {}).get("reference_color_grade","natural") != "natural" for c in visual):
+        issue("intent.unrequested_grade","A colour grade was applied without permission.")
+    if not body.smart_reframe and any((c.get("metadata") or {}).get("reframe") for c in visual):
+        issue("intent.unrequested_reframe","Automatic reframing was applied despite being disabled.")
+    expected = {"preserve":1., "mute":0., "duck":.25}[prefs.original_audio]
+    if any(not math.isclose(float(c.get("volume",1.)),expected,abs_tol=1e-6) for c in video):
+        issue("intent.source_audio","Source clip volume contradicts the original-audio setting.")
+    if bool(prefs.voiceover_language) != bool(narration):
+        issue("intent.voiceover","Narration was added or omitted contrary to the request.")
+    if prefs.voiceover_language and any((c.get("metadata") or {}).get("output_language") != prefs.voiceover_language for c in narration):
+        issue("intent.voiceover_language","The narration language does not match the request.")
+    if bool(prefs.overlay_request) != bool(overlays):
+        issue("intent.overlay","On-screen text was added or omitted contrary to the request.")
+    if prefs.overlay_request and any((c.get("style") or {}).get("output_language") != prefs.overlay_language for c in overlays):
+        issue("intent.overlay_language","The on-screen text language does not match the request.")
+    if bool(body.music_asset_id) != bool(music) or any(c.get("asset_id") != body.music_asset_id for c in music):
+        issue("intent.music","The proposed music differs from the selected music asset.")
+    for cue in captions:
+        if cue["start"] < 0 or cue["duration"] <= 0 or cue["start"]+cue["duration"] > end:
+            issue("intent.caption_bounds","A caption falls outside the primary edited video.")
+    return {"status":"failed" if any(i["severity"]=="error" for i in issues) else
+            "warnings" if issues else "passed", "actual_duration_sec":round(duration,3),
+            "target_duration_sec":body.target_duration_sec, "issues":issues}

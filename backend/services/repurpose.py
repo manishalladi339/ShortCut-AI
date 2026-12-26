@@ -29,6 +29,7 @@ from services.reframing import build_reframe_suggestion
 from services.dead_air import compact_source_ranges
 from services.speech_quality import protect_speech_ranges, verified_source_cues, SpeechQualityError
 from services.output_languages import LANGUAGES, localized_copy, translated_caption
+from services.instruction_compliance import inspect_requirements
 from services.reference_style import load_reference_style, apply_reference_style
 
 HOOK_WORDS = ("why", "how", "secret", "mistake", "truth", "never", "but", "actually",
@@ -347,6 +348,14 @@ async def generate_repurpose_sequences(project,state,body,user_id):
         if not await db.assets.find_one({"id":asset["id"],"user_id":user_id,"project_id":project_id,
                                         "purpose":{"$ne":"reference"},"processing_status":"ready"},{"_id":1}):
             raise fail("The original source was removed during processing.",409)
+        for seq in sequences:
+            ops = [{"operation":"add_clip","payload":clip} for track in seq["tracks"]
+                   if track["kind"]=="video" for clip in track["clips"]]
+            ops.extend({"operation":"add_caption","payload":cue} for cue in seq["captions"])
+            compliance = inspect_requirements(operations=ops, body=body, ticks_per_second=1000)
+            if compliance["status"] == "failed":
+                raise fail(next(i["message"] for i in compliance["issues"] if i["severity"]=="error"))
+            seq["metadata"]["instruction_compliance"] = compliance
         candidate=ProjectStateDocument(**{**copy.deepcopy(state),"sequences":sequences,
             "active_sequence_id":sequences[0]["id"],"version":state["version"]+1,"updated_at":utc_now()}).model_dump()
         updated=await db.project_states.replace_one({"project_id":project_id,"user_id":user_id,"version":state["version"]},candidate)

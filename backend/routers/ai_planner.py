@@ -20,6 +20,7 @@ from services.creator_memory import refresh_creator_memory
 from services.apply_ai_plan import apply_plan
 from services.music_ducking import apply_music_ducking_policy
 from services.planner_evaluation import evaluate_plan
+from services.instruction_compliance import inspect_requirements
 from services.rate_limit import enforce_rate_limit
 from services.usage_limits import enforce_daily_ai_plan_limit
 from services.repurpose import generate_repurpose_sequences
@@ -116,6 +117,14 @@ async def create_ai_edit_plan(
             apply_reference_style(plan, reference, body.objective or "", allow_color=body.reference_color_grading)
     apply_music_ducking_policy(plan, body)
     plan["evaluation"] = evaluate_plan(plan)
+    sequence = next(s for s in state["sequences"] if s["id"] == state["active_sequence_id"])
+    compliance = inspect_requirements(operations=plan["operations"], body=body,
+        ticks_per_second=sequence["timebase"]["numerator"]/sequence["timebase"]["denominator"])
+    plan["evaluation"]["instruction_compliance"] = compliance
+    if compliance["status"] == "failed":
+        raise HTTPException(422, detail={"error": {"code": "planner.instruction_compliance",
+            "message": next(i["message"] for i in compliance["issues"] if i["severity"] == "error"),
+            "issues": compliance["issues"]}})
     await db.ai_edit_plans.insert_one(plan.copy())
     return AIEditPlanOut(**plan)
 

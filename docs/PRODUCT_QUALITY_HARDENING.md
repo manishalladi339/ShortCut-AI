@@ -90,3 +90,13 @@ only through explicit user decisions, and never fabricate missing speech.
 - SDK55 package versions follow Expo's SDK-specific documentation. On the local
   SDK58 branch use expo install for the corresponding package versions; do not
   replace that branch's tested Expo/capture configuration. Device tests pending.
+
+## Eighth implementation batch
+- Independent deterministic instruction-compliance checks inspect final proposed
+  operations for source audio, caption settings, language provenance, requested
+  narration/overlay/music, forbidden grading/reframing and caption bounds.
+  Contradictions block plan publication or batch state mutation. Duration
+  variance is recorded as a warning, not repaired by padding or cutting speech.
+- Process-story evaluation distinguishes visual and transcript evidence IDs.
+- These checks validate the interpreted structured requirements, not free-text
+  interpretation, linguistic accuracy, perceived quality, or every creative goal.

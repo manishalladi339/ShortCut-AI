@@ -94,7 +94,7 @@ def evaluate_plan(plan: dict) -> dict:
     candidates = plan.get("candidates") or []
     operations = plan.get("operations") or []
     candidate_keys = {
-        (item["asset_id"], item["unit_index"])
+        (item["asset_id"], item["unit_index"], item.get("source_kind", "transcript"))
         for item in candidates
     }
 
@@ -144,6 +144,7 @@ def evaluate_plan(plan: dict) -> dict:
             key = (
                 payload.get("asset_id"),
                 metadata.get("source_unit_index"),
+                metadata.get("source_kind", "transcript"),
             )
             if key not in candidate_keys:
                 grounded = False
@@ -201,7 +202,7 @@ def evaluate_plan(plan: dict) -> dict:
         for key in (beat.get("evidence_keys") or [])
     ]
     valid_story_keys = {
-        f"{item['asset_id']}:{item['unit_index']}"
+        item.get("process_evidence_key") or f"{item['asset_id']}:{item['unit_index']}"
         for item in candidates
     }
     story_beats_grounded = (
