@@ -451,6 +451,10 @@ async def build_plan(
             {
                 "id": body.music_asset_id,
                 "user_id": user_id,
+                "project_id": project["id"],
+                "purpose": {"$ne":"reference"},
+                "upload_status": "uploaded",
+                "media_metadata.generated_voiceover": {"$ne":True},
                 "processing_status": "ready",
             },
             {"_id": 0, "id": 1, "kind": 1, "duration_sec": 1, "storage_key": 1},
