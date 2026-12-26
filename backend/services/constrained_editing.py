@@ -1372,11 +1372,11 @@ def apply_constrained_operations(
                 raise ValueError("Transition proposal contains unsupported properties")
             if "transition_in" in payload:
                 clip["transition_in"] = deepcopy(payload["transition_in"])
-                for key in ("reference_visual_only_fade_in","reference_fade_in_sec"):
+                for key in ("reference_visual_only_fade_in","reference_fade_in_sec","reference_internal_dip_in"):
                     clip.get("metadata",{}).pop(key,None)
             if "transition_out" in payload:
                 clip["transition_out"] = deepcopy(payload["transition_out"])
-                for key in ("reference_visual_only_fade_out","reference_fade_out_sec"):
+                for key in ("reference_visual_only_fade_out","reference_fade_out_sec","reference_internal_dip_out"):
                     clip.get("metadata",{}).pop(key,None)
             continue
 
