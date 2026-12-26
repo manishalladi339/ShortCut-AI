@@ -135,7 +135,7 @@ class CreateAIEditPlanRequest(BaseModel):
     reference_asset_id: str | None = Field(default=None, max_length=120)
     reference_asset_ids: list[str] = Field(default_factory=list, max_length=3)
     reference_color_grading: bool = False
-    audio_cleanup: Literal["off", "light", "strong"] = "off"
+    audio_cleanup: Literal["off", "light", "strong", "isolate_voice"] = "off"
     story_strategy: Literal["auto", "speech", "process"] = "auto"
     reel_count: int = Field(default=1, ge=1, le=MAX_REPURPOSE_REELS)
     locale: Literal["en", "hi", "te", "ta", "kn", "ml"] | None = None
@@ -177,6 +177,8 @@ class CreateAIEditPlanRequest(BaseModel):
 
     @model_validator(mode="after")
     def director_mode_limits(self) -> "CreateAIEditPlanRequest":
+        if self.audio_cleanup=="isolate_voice" and self.output_languages.original_audio=="mute":
+            raise ValueError("Voice isolation requires audible original audio")
         if self.music_beat_sync and not self.music_asset_id:
             raise ValueError("Beat alignment requires a selected music file")
         if self.required_visual_action is not None:
