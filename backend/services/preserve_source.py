@@ -8,6 +8,8 @@ from db.mongo import get_db
 from services.analysis_cache import analysis_signature
 from services.output_languages import source_language_code
 from services.plan_review import assign_operation_ids
+from services.transition_planning import bounded_fade_ticks
+from services.music_alignment import align_music
 from services.speech_quality import verified_source_cues, SpeechQualityError
 
 
@@ -15,12 +17,12 @@ def fail(message):
     return HTTPException(422,detail={"error":{"code":"planner.preserve_source","message":message}})
 
 
-def compose_preserved_sources(*,assets,records,state,body):
+def compose_preserved_sources(*,assets,records,state,body,music_asset=None):
     """Every uploaded visual source in import order; no action guessing, no cuts within files."""
     if not assets or len(assets)>(30 if body.director_mode=="standard" else 80):
         raise fail("Choose a supported number of ready original clips.")
-    if body.music_asset_id or body.include_speakers or body.exclude_speakers:
-        raise fail("Full-source preservation cannot combine speaker filtering or an added music bed. Request a separate edit.")
+    if body.include_speakers or body.exclude_speakers:
+        raise fail("Full-source preservation cannot combine speaker filtering. Request a separate edit.")
     seq=next((s for s in state["sequences"] if s["id"]==state["active_sequence_id"]),None)
     if not seq:
         raise fail("Open the draft before creating an edit.")
@@ -80,6 +82,23 @@ def compose_preserved_sources(*,assets,records,state,body):
         raise fail("The full footage is outside the supported single-edit duration. Use fewer sources or explicitly permit selection.")
     if (body.duration_explicit or body.exact_duration) and cursor!=round(body.target_duration_sec*tps):
         raise fail("Keeping every recorded step conflicts with the requested duration. Allow the full length or explicitly permit selection.")
+    if body.music_asset_id:
+        if not music_asset or music_asset.get("id")!=body.music_asset_id:
+            raise fail("Choose a ready, authorized music asset from this project.")
+        audio=next((t for t in seq["tracks"] if t["kind"]=="audio" and not t.get("locked") and not t.get("muted")),None)
+        if not audio or audio.get("clips"):
+            raise fail("An empty unlocked and unmuted audio track is required.")
+        source_start=round(body.music_source_start_sec*tps)
+        available=float(music_asset.get("duration_sec") or 0)
+        if not math.isfinite(available) or source_start+cursor>round(available*tps):
+            raise fail("Selected music is too short for all original footage. Choose a longer track.")
+        fade,_=bounded_fade_ticks(clip_duration_ticks=cursor,ticks_per_second=tps,requested_fade_sec=body.music_fade_sec)
+        transition={"kind":"fade","duration":fade} if fade else None
+        operations.append({"operation":"add_music_bed","reason":"Place creator-selected music under full original footage",
+            "payload":{"sequence_id":seq["id"],"track_id":audio["id"],"asset_id":music_asset["id"],
+                "timeline_start":0,"duration":cursor,"source_start":source_start,"source_duration":cursor,
+                "volume":body.music_volume,"transition_in":transition,"transition_out":transition,
+                "metadata":{"music_bed":True,"user_selected_music":True}}})
     adjusted=body.model_copy(update={"target_duration_sec":actual,"remove_dead_air":False,"smart_reframe":False})
     assign_operation_ids(operations)
     return candidates,operations,adjusted
@@ -95,7 +114,19 @@ async def build_preserved_plan(*,project,user_id,state,body):
             "status":"completed","analysis_signature":analysis_signature(asset)},{"_id":0},sort=[("created_at",-1)])
         if row:
             records[asset["id"]]=row
-    candidates,operations,adjusted=compose_preserved_sources(assets=assets,records=records,state=state,body=body)
+    music_asset=None
+    if body.music_asset_id:
+        music_asset=await db.assets.find_one({"id":body.music_asset_id,"user_id":user_id,"project_id":project["id"],
+            "kind":"audio","purpose":{"$ne":"reference"},"processing_status":"ready","upload_status":"uploaded",
+            "media_metadata.generated_voiceover":{"$ne":True}},{"_id":0})
+    candidates,operations,adjusted=compose_preserved_sources(assets=assets,records=records,state=state,body=body,music_asset=music_asset)
+    if music_asset and body.music_beat_sync:
+        sequence=next(s for s in state["sequences"] if s["id"]==state["active_sequence_id"])
+        tps=sequence["timebase"]["numerator"]/sequence["timebase"]["denominator"]
+        music=next(op["payload"] for op in operations if op["operation"]=="add_music_bed")
+        music["source_start"],report=await align_music(music_asset,operations,start_tick=music["source_start"],
+            duration_ticks=music["duration"],ticks_per_second=tps)
+        music["metadata"]["music_alignment"]=report
     now=utc_now()
     return {"id":str(uuid.uuid4()),"project_id":project["id"],"user_id":user_id,
         "project_state_version":state["version"],"status":"proposed",
